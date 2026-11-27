@@ -118,6 +118,9 @@ func (c *Context) WriteEval(dst Sink) (uint64, error) {
 // WriteFull writes the existing native two-u64-blob container, retaining the
 // original PK but excluding residual and boot evaluation keys.
 func (c *Context) WriteFull(dst Sink) (uint64, error) {
+	if c.SecretKey == nil {
+		return 0, fmt.Errorf("secret key required for full export")
+	}
 	w := &streamWriter{dst: dst}
 	if err := w.blob(func(io.Writer) error { return c.writeContext(w, false) }); err != nil {
 		return w.pos, err
@@ -126,8 +129,15 @@ func (c *Context) WriteFull(dst Sink) (uint64, error) {
 	return w.pos, err
 }
 
+// WritePublic exports parameters and the public encryption key only.
+func (c *Context) WritePublic(dst Sink) (uint64, error) {
+	w := &streamWriter{dst: dst}
+	err := c.writeContext(w, false)
+	return w.pos, err
+}
+
 func (c *Context) writeContext(w *streamWriter, eval bool) error {
-	if c.SecretKey == nil || c.PublicKey == nil {
+	if c.PublicKey == nil || (eval && c.SecretKey == nil) {
 		return fmt.Errorf("client keys are not initialized")
 	}
 	if _, err := w.Write([]byte(contextMagic)); err != nil {

@@ -14,6 +14,16 @@ import (
 // lengths come from that profile, and only one serialized client key is held
 // at a time. It does not accept evaluation-key containers.
 func RestoreFrom(source io.Reader, size uint64, params ckks.Parameters, plan KeyPlan) (*Context, error) {
+	return restoreFrom(source, size, params, plan, false)
+}
+
+// RestorePublicFrom accepts only the exact public-only container for a trusted
+// profile. Full and evaluation contexts, secret keys and trailing bytes fail.
+func RestorePublicFrom(source io.Reader, size uint64, params ckks.Parameters, plan KeyPlan) (*Context, error) {
+	return restoreFrom(source, size, params, plan, true)
+}
+
+func restoreFrom(source io.Reader, size uint64, params ckks.Parameters, plan KeyPlan, publicOnly bool) (*Context, error) {
 	parameter, err := params.MarshalBinary()
 	if err != nil {
 		return nil, err
@@ -23,7 +33,11 @@ func RestoreFrom(source io.Reader, size uint64, params ckks.Parameters, plan Key
 	secretBytes := polySize(params.QCount()) + polySize(params.PCount())
 	publicBytes := 8 + 2*secretBytes
 	publicContextBytes := uint64(len(contextMagic)) + 8 + uint64(len(parameter)) + 3 + 8 + publicBytes + 2
-	if size != 8+publicContextBytes+8+secretBytes {
+	expectedSize := 8 + publicContextBytes + 8 + secretBytes
+	if publicOnly {
+		expectedSize = publicContextBytes
+	}
+	if size != expectedSize {
 		return nil, fmt.Errorf("full context length does not match profile")
 	}
 	readSize := func(expected uint64) error {
@@ -46,8 +60,10 @@ func RestoreFrom(source io.Reader, size uint64, params ckks.Parameters, plan Key
 		}
 		return nil
 	}
-	if err = readSize(publicContextBytes); err != nil {
-		return nil, err
+	if !publicOnly {
+		if err = readSize(publicContextBytes); err != nil {
+			return nil, err
+		}
 	}
 	if err = readBytes([]byte(contextMagic)); err != nil {
 		return nil, err
@@ -85,19 +101,31 @@ func RestoreFrom(source io.Reader, size uint64, params ckks.Parameters, plan Key
 		}
 		return decodeKey(data, key)
 	}
-	pk, sk := rlwe.NewPublicKey(params), rlwe.NewSecretKey(params)
+	pk := rlwe.NewPublicKey(params)
+	var sk *rlwe.SecretKey
 	if err = readKey(publicBytes, true, pk); err != nil {
 		return nil, err
 	}
 	if err = readBytes([]byte{0, 0}); err != nil {
 		return nil, err
 	}
-	if err = readKey(secretBytes, false, sk); err != nil {
-		return nil, err
+	if !publicOnly {
+		sk = rlwe.NewSecretKey(params)
+		if err = readKey(secretBytes, false, sk); err != nil {
+			return nil, err
+		}
 	}
 	var extra [1]byte
 	if n, err := source.Read(extra[:]); n != 0 || err != io.EOF {
 		return nil, fmt.Errorf("full context has trailing bytes or failed EOF")
+	}
+	if publicOnly {
+		c, err := prepare(params, plan)
+		if err != nil {
+			return nil, err
+		}
+		c.PublicKey = pk
+		return c, nil
 	}
 	return FromKeys(params, sk, pk, plan)
 }
