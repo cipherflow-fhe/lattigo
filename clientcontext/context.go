@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"time"
 
 	"github.com/cipherflow-fhe/lattigo/circuits/ckks/bootstrapping"
 	"github.com/cipherflow-fhe/lattigo/core/rlwe"
@@ -109,6 +110,28 @@ func prepare(params ckks.Parameters, plan KeyPlan) (*Context, error) {
 
 // WriteEval writes CKKSCTX1 with versioned packed key blobs, generating one key at a
 // time. dst must be empty and unpublished; any failure leaves it incomplete.
+// WriteEvalWithBootstrapGalois preserves the context wire and shared-key setup,
+// delegating only the ordered bootstrap Galois-key generation to the caller.
+func (c *Context) WriteEvalWithBootstrapGalois(dst Sink, writer bootstrapping.GaloisKeyWriter) (uint64, error) {
+	return c.WriteEvalWithWriters(dst, EvaluationWriters{BootstrapGalois: writer})
+}
+
+// EvaluationWriters delegates ordered key bodies without changing their wire.
+// Observe reports generation work separately from serialization and I/O waits.
+type EvaluationWriters struct {
+	ResidualGalois           bootstrapping.GaloisKeyWriter
+	BootstrapGalois          bootstrapping.GaloisKeyWriter
+	BootstrapPrepare         func(ckks.Parameters, *rlwe.SecretKey, []uint64) error
+	BootstrapRelinearization func(ckks.Parameters, *rlwe.SecretKey, io.Writer) error
+	Observe                  func(string, time.Duration)
+}
+
+func (c *Context) WriteEvalWithWriters(dst Sink, writers EvaluationWriters) (uint64, error) {
+	w := &streamWriter{dst: dst}
+	err := c.writeContext(w, true, writers)
+	return w.pos, err
+}
+
 func (c *Context) WriteEval(dst Sink) (uint64, error) {
 	w := &streamWriter{dst: dst}
 	err := c.writeContext(w, true)
@@ -140,7 +163,11 @@ func (c *Context) WritePublic(dst Sink) (uint64, error) {
 	return w.pos, err
 }
 
-func (c *Context) writeContext(w *streamWriter, eval bool) error {
+func (c *Context) writeContext(w *streamWriter, eval bool, external ...EvaluationWriters) error {
+	var writers EvaluationWriters
+	if len(external) > 0 {
+		writers = external[0]
+	}
 	if c.PublicKey == nil || (eval && c.SecretKey == nil) {
 		return fmt.Errorf("client keys are not initialized")
 	}
@@ -170,7 +197,7 @@ func (c *Context) writeContext(w *streamWriter, eval bool) error {
 		if e != nil {
 			return e
 		}
-		if err = w.sizedBlob(residual, c.writeResidualKeys); err != nil {
+		if err = w.sizedBlob(residual, func(dst io.Writer) error { return c.writeResidualKeysWithWriters(dst, writers) }); err != nil {
 			return err
 		}
 	}
@@ -182,7 +209,9 @@ func (c *Context) writeContext(w *streamWriter, eval bool) error {
 		if e != nil {
 			return e
 		}
-		return w.sizedBlob(boot, func(dst io.Writer) error { return c.btp.GenPackedEvaluationKeysTo(c.SecretKey, dst) })
+		return w.sizedBlob(boot, func(dst io.Writer) error {
+			return c.btp.GenPackedEvaluationKeysToWithWriters(c.SecretKey, dst, bootstrapping.PackedKeyWriters{Galois: writers.BootstrapGalois, Prepare: writers.BootstrapPrepare, Relinearization: writers.BootstrapRelinearization, Observe: writers.Observe})
+		})
 	}
 	return nil
 }
@@ -238,20 +267,37 @@ func (c *Context) evaluationContextSizes() (residual, boot uint64, err error) {
 }
 
 func (c *Context) writeResidualKeys(dst io.Writer) error {
+	return c.writeResidualKeysWithWriters(dst, EvaluationWriters{})
+}
+
+func (c *Context) writeResidualKeysWithWriters(dst io.Writer, writers EvaluationWriters) error {
 	params := c.Parameters.Parameters
 	kgen := rlwe.NewKeyGenerator(params)
 	options := rlwe.EvaluationKeyParameters{Compressed: true}
 	if err := rlwe.WritePackedParameters(dst, rlwe.PackedKeySetMagic, params); err != nil {
 		return err
 	}
-	if err := rlwe.WritePackedEvaluationKey(dst, params, &kgen.GenRelinearizationKeyNew(c.SecretKey, options).EvaluationKey); err != nil {
+	mark := time.Now()
+	rlk := kgen.GenRelinearizationKeyNew(c.SecretKey, options)
+	if writers.Observe != nil {
+		writers.Observe("residualRelinearizationGenerationMs", time.Since(mark))
+	}
+	if err := rlwe.WritePackedEvaluationKey(dst, params, &rlk.EvaluationKey); err != nil {
 		return err
 	}
 	if err := binary.Write(dst, binary.LittleEndian, uint32(len(c.galEls))); err != nil {
 		return err
 	}
+	if writers.ResidualGalois != nil {
+		return writers.ResidualGalois(c.Parameters, c.SecretKey, c.galEls, dst)
+	}
 	for _, galEl := range c.galEls {
-		if err := rlwe.WritePackedGaloisKey(dst, params, kgen.GenGaloisKeyNew(galEl, c.SecretKey, options)); err != nil {
+		mark = time.Now()
+		key := kgen.GenGaloisKeyNew(galEl, c.SecretKey, options)
+		if writers.Observe != nil {
+			writers.Observe("residualGaloisGenerationMs", time.Since(mark))
+		}
+		if err := rlwe.WritePackedGaloisKey(dst, params, key); err != nil {
 			return err
 		}
 	}

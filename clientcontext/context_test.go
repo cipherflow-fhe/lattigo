@@ -110,8 +110,30 @@ func TestStreamingContextRoundTrip(t *testing.T) {
 				}
 			}
 			check(ct, func(i int) complex128 { return values[i] })
-			for round := 0; round < 2; round++ {
-				keys := readEval(t, exportFile(t, restored.WriteEval), params, c.PublicKey)
+			for round := 0; round < 3; round++ {
+				write := restored.WriteEval
+				if round == 2 {
+					write = func(dst Sink) (uint64, error) {
+						return restored.WriteEvalWithWriters(dst, EvaluationWriters{ResidualGalois: func(p ckks.Parameters, sk *rlwe.SecretKey, elements []uint64, w io.Writer) error {
+							raw, err := sk.MarshalBinary()
+							if err != nil {
+								return err
+							}
+							imported := new(rlwe.SecretKey)
+							if err = imported.UnmarshalBinary(raw); err != nil {
+								return err
+							}
+							generator := rlwe.NewKeyGenerator(p)
+							for _, element := range elements {
+								if err = rlwe.WritePackedGaloisKey(w, p.Parameters, generator.GenGaloisKeyNew(element, imported, rlwe.EvaluationKeyParameters{Compressed: true})); err != nil {
+									return err
+								}
+							}
+							return nil
+						}})
+					}
+				}
+				keys := readEval(t, exportFile(t, write), params, c.PublicKey)
 				capabilities, err := DescribeKeyPlan(params, plan)
 				require.NoError(t, err)
 				require.Len(t, capabilities, 1+len(keys.GaloisKeys))
