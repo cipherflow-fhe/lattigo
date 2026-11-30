@@ -185,11 +185,14 @@ var errSink = errors.New("injected sink failure")
 
 type failingSink struct {
 	bytes.Buffer
-	patch bool
+	fail  bool
 	short bool
 }
 
 func (s *failingSink) Write(p []byte) (int, error) {
+	if s.fail {
+		return 0, errSink
+	}
 	if s.short {
 		return len(p) - 1, nil
 	}
@@ -197,19 +200,31 @@ func (s *failingSink) Write(p []byte) (int, error) {
 }
 
 func (s *failingSink) Patch(_ uint64, _ []byte) error {
-	if s.patch {
-		return errSink
-	}
-	return nil
+	return errSink
 }
 
 func TestSinkFailures(t *testing.T) {
 	c, err := New(testParams(t, ring.Standard), KeyPlan{DefaultRotations: true})
 	require.NoError(t, err)
-	_, err = c.WriteEval(&failingSink{patch: true})
+	_, err = c.WriteEval(&failingSink{fail: true})
 	require.ErrorIs(t, err, errSink)
 	_, err = c.WriteEval(&failingSink{short: true})
 	require.ErrorIs(t, err, io.ErrShortWrite)
-	_, err = c.WriteFull(&failingSink{patch: true})
+	_, err = c.WriteFull(&failingSink{fail: true})
 	require.ErrorIs(t, err, errSink)
+}
+
+func TestKnownBlobLengthsNeverPatchAndRejectWrongLength(t *testing.T) {
+	c, err := New(testParams(t, ring.ConjugateInvariant), KeyPlan{DefaultRotations: true})
+	require.NoError(t, err)
+	sink := &failingSink{}
+	_, err = c.WriteEval(sink)
+	require.NoError(t, err) // Patch always rejects; production output is forward-only.
+	sink.Reset()
+	_, err = c.WriteFull(sink)
+	require.NoError(t, err)
+	_, err = Restore(sink.Bytes(), c.plan)
+	require.NoError(t, err)
+	w := &streamWriter{dst: &failingSink{}}
+	require.Error(t, w.sizedBlob(2, func(dst io.Writer) error { _, err := dst.Write([]byte{1}); return err }))
 }

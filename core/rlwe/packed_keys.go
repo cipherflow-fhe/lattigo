@@ -60,6 +60,26 @@ func ReadPackedParameters(r PackedReader, magic string) (params Parameters, err 
 	return
 }
 
+// PackedEvaluationKeySize reports the seeded, losslessly packed wire length
+// without allocating or generating a key. It uses the same layout as the writer.
+func PackedEvaluationKeySize(params Parameters, levelQ, levelP, base int) (uint64, error) {
+	if levelQ < 0 || levelQ > params.MaxLevelQ() || levelP < -1 || levelP > params.MaxLevelP() || base < 0 || base > 63 {
+		return 0, fmt.Errorf("invalid packed key levels or decomposition")
+	}
+	blocks := 0
+	decomposition := params.BaseTwoDecompositionVectorSize(levelQ, levelP, base)
+	for _, count := range decomposition[:params.BaseRNSDecompositionVectorSize(levelQ, levelP)] {
+		blocks += count
+	}
+	var rowBytes uint64
+	for _, moduli := range [][]uint64{params.Q()[:levelQ+1], params.P()[:levelP+1]} {
+		for _, modulus := range moduli {
+			rowBytes += uint64(params.N()) * uint64(bits.Len64(modulus)) / 8
+		}
+	}
+	return 5 + 32 + uint64(blocks)*rowBytes, nil
+}
+
 // WritePackedEvaluationKey writes c0 at each modulus' full bit width and the
 // original uniform-sampling seed. No precision bits are dropped. Expanded keys
 // retaining their seed can also be persisted without their random component.

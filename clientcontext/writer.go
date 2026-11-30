@@ -87,6 +87,22 @@ func (w *streamWriter) blob(write func(io.Writer) error) error {
 	return w.dst.Patch(start, length[:])
 }
 
+// sizedBlob emits the final length before its payload, allowing a forward-only
+// sink to hash the exact native bytes during the original write.
+func (w *streamWriter) sizedBlob(length uint64, write func(io.Writer) error) error {
+	if err := binary.Write(w, binary.LittleEndian, length); err != nil {
+		return err
+	}
+	start := w.pos
+	if err := write(w); err != nil {
+		return err
+	}
+	if w.pos-start != length {
+		return fmt.Errorf("context blob length differs from declared size")
+	}
+	return nil
+}
+
 func writeObject(dst io.Writer, value io.WriterTo) error {
 	// v6 WriteTo needs buffer.Writer. Flushing here makes key lifetime and sink
 	// backpressure coincide, even for serializers that do not flush themselves.

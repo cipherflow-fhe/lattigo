@@ -23,6 +23,9 @@ func TestPackedEvaluationKeyRoundTrip(t *testing.T) {
 						key := kgen.GenRelinearizationKeyNew(sk, EvaluationKeyParameters{LevelQ: &levelQ, LevelP: &levelP, BaseTwoDecomposition: &base, Compressed: true})
 						var packed bytes.Buffer
 						require.NoError(t, WritePackedEvaluationKey(&packed, p, &key.EvaluationKey))
+						length, err := PackedEvaluationKeySize(p, levelQ, levelP, base)
+						require.NoError(t, err)
+						require.Equal(t, uint64(packed.Len()), length)
 						require.True(t, key.IsCompressed()) // Writing never mutates the live key.
 						r := bytes.NewReader(packed.Bytes())
 						restored, err := ReadPackedEvaluationKey(r, p)

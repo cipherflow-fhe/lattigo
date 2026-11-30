@@ -122,10 +122,14 @@ func (c *Context) WriteFull(dst Sink) (uint64, error) {
 		return 0, fmt.Errorf("secret key required for full export")
 	}
 	w := &streamWriter{dst: dst}
-	if err := w.blob(func(io.Writer) error { return c.writeContext(w, false) }); err != nil {
+	length, err := c.publicContextSize()
+	if err != nil {
+		return 0, err
+	}
+	if err := w.sizedBlob(length, func(io.Writer) error { return c.writeContext(w, false) }); err != nil {
 		return w.pos, err
 	}
-	err := w.blob(func(dst io.Writer) error { return writeObject(dst, c.SecretKey) })
+	err = w.sizedBlob(uint64(c.SecretKey.BinarySize()), func(dst io.Writer) error { return writeObject(dst, c.SecretKey) })
 	return w.pos, err
 }
 
@@ -147,7 +151,7 @@ func (c *Context) writeContext(w *streamWriter, eval bool) error {
 	if err != nil {
 		return err
 	}
-	if err = w.blob(func(dst io.Writer) error { _, e := dst.Write(parameter); return e }); err != nil {
+	if err = w.sizedBlob(uint64(len(parameter)), func(dst io.Writer) error { _, e := dst.Write(parameter); return e }); err != nil {
 		return err
 	}
 	for _, flag := range []bool{c.plan.DefaultRotations, c.plan.Bootstrapping, true} {
@@ -155,14 +159,18 @@ func (c *Context) writeContext(w *streamWriter, eval bool) error {
 			return err
 		}
 	}
-	if err = w.blob(func(dst io.Writer) error { return writeObject(dst, c.PublicKey) }); err != nil {
+	if err = w.sizedBlob(uint64(c.PublicKey.BinarySize()), func(dst io.Writer) error { return writeObject(dst, c.PublicKey) }); err != nil {
 		return err
 	}
 	if err = w.flag(eval); err != nil {
 		return err
 	}
 	if eval {
-		if err = w.blob(c.writeResidualKeys); err != nil {
+		residual, _, e := c.evaluationContextSizes()
+		if e != nil {
+			return e
+		}
+		if err = w.sizedBlob(residual, c.writeResidualKeys); err != nil {
 			return err
 		}
 	}
@@ -170,9 +178,63 @@ func (c *Context) writeContext(w *streamWriter, eval bool) error {
 		return err
 	}
 	if eval && c.btp != nil {
-		return w.blob(func(dst io.Writer) error { return c.btp.GenPackedEvaluationKeysTo(c.SecretKey, dst) })
+		_, boot, e := c.evaluationContextSizes()
+		if e != nil {
+			return e
+		}
+		return w.sizedBlob(boot, func(dst io.Writer) error { return c.btp.GenPackedEvaluationKeysTo(c.SecretKey, dst) })
 	}
 	return nil
+}
+
+func (c *Context) publicContextSize() (uint64, error) {
+	if c.PublicKey == nil {
+		return 0, fmt.Errorf("public key required")
+	}
+	parameter, err := c.Parameters.MarshalBinary()
+	if err != nil {
+		return 0, err
+	}
+	return uint64(len(contextMagic) + 8 + len(parameter) + 3 + 8 + c.PublicKey.BinarySize() + 2), nil
+}
+
+// Only structural key-plan metadata is needed; never generate keys to count bytes.
+func (c *Context) evaluationContextSizes() (residual, boot uint64, err error) {
+	params, err := c.Parameters.Parameters.MarshalJSON()
+	if err != nil {
+		return 0, 0, err
+	}
+	residual = uint64(8 + 4 + len(params) + 4) // magic, parameters, GLK count
+	if c.btp != nil {
+		params, err = c.btp.BootstrappingParameters.Parameters.MarshalJSON()
+		if err != nil {
+			return 0, 0, err
+		}
+		boot = uint64(8 + 4 + len(params) + 6 + 4) // six optional-key flags and GLK count
+	}
+	capabilities, err := DescribeKeyPlan(c.Parameters, c.plan)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, key := range capabilities {
+		p := c.Parameters.Parameters
+		if key.Role == "bootstrap" {
+			p = c.btp.BootstrappingParameters.Parameters
+		}
+		length, e := rlwe.PackedEvaluationKeySize(p, key.LevelQ, key.LevelP, key.BaseTwoDecomposition)
+		if e != nil {
+			return 0, 0, e
+		}
+		if key.Kind == "glk" {
+			length += 8
+		}
+		if key.Role == "bootstrap" {
+			boot += length
+		} else {
+			residual += length
+		}
+	}
+	return residual, boot, nil
 }
 
 func (c *Context) writeResidualKeys(dst io.Writer) error {
