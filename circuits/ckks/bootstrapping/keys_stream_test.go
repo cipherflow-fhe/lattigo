@@ -55,11 +55,65 @@ func TestStreamingEvaluationKeys(t *testing.T) {
 				require.NoError(t, err)
 				// Regenerate a complete bundle twice under the same residual SK,
 				// and consume both with the unchanged v6 reader and evaluator.
-				for round := 0; round < 3; round++ {
+				for round := 0; round < 5; round++ {
 					var output bytes.Buffer
 					var keys EvaluationKeys
-					if round == 2 {
-						require.NoError(t, p.GenPackedEvaluationKeysTo(sk, &output))
+					if round >= 2 {
+						if round == 2 {
+							require.NoError(t, p.GenPackedEvaluationKeysTo(sk, &output))
+						} else if round == 4 {
+							var imported *rlwe.SecretKey
+							var order []string
+							require.NoError(t, p.GenPackedEvaluationKeysToWithWriters(sk, &output, PackedKeyWriters{
+								Prepare: func(params ckks.Parameters, shared *rlwe.SecretKey, elements []uint64) error {
+									order = append(order, "prepare")
+									raw, err := shared.MarshalBinary()
+									if err != nil {
+										return err
+									}
+									defer clear(raw)
+									imported = new(rlwe.SecretKey)
+									return imported.UnmarshalBinary(raw)
+								},
+								Relinearization: func(params ckks.Parameters, shared *rlwe.SecretKey, dst io.Writer) error {
+									order = append(order, "rlk")
+									require.True(t, imported.Equal(shared))
+									key := rlwe.NewKeyGenerator(params).GenRelinearizationKeyNew(imported, rlwe.EvaluationKeyParameters{Compressed: true})
+									return rlwe.WritePackedEvaluationKey(dst, params.Parameters, &key.EvaluationKey)
+								},
+								Galois: func(params ckks.Parameters, shared *rlwe.SecretKey, elements []uint64, dst io.Writer) error {
+									order = append(order, "galois")
+									require.True(t, imported.Equal(shared))
+									kgen := rlwe.NewKeyGenerator(params)
+									for _, element := range elements {
+										if err := rlwe.WritePackedGaloisKey(dst, params.Parameters, kgen.GenGaloisKeyNew(element, imported, rlwe.EvaluationKeyParameters{Compressed: true})); err != nil {
+											return err
+										}
+									}
+									return nil
+								},
+							}))
+							require.Equal(t, []string{"prepare", "rlk", "galois"}, order)
+						} else {
+							require.NoError(t, p.GenPackedEvaluationKeysToWithGalois(sk, &output, func(params ckks.Parameters, shared *rlwe.SecretKey, elements []uint64, dst io.Writer) error {
+								raw, err := shared.MarshalBinary()
+								if err != nil {
+									return err
+								}
+								// Worker-style independent secret and generator state.
+								copySK := new(rlwe.SecretKey)
+								if err = copySK.UnmarshalBinary(raw); err != nil {
+									return err
+								}
+								kgen := rlwe.NewKeyGenerator(params)
+								for _, element := range elements {
+									if err = rlwe.WritePackedGaloisKey(dst, params.Parameters, kgen.GenGaloisKeyNew(element, copySK, rlwe.EvaluationKeyParameters{Compressed: true})); err != nil {
+										return err
+									}
+								}
+								return nil
+							}))
+						}
 						decoded, err := UnmarshalPackedEvaluationKeys(output.Bytes())
 						require.NoError(t, err)
 						keys = *decoded
@@ -78,7 +132,7 @@ func TestStreamingEvaluationKeys(t *testing.T) {
 					require.Equal(t, tc.typ == ring.Standard && tc.logN != 10, keys.EvkN1ToN2 != nil)
 					require.Equal(t, tc.typ == ring.Standard && tc.logN != 10, keys.EvkN2ToN1 != nil)
 					require.ElementsMatch(t, p.evaluationGaloisElements(), keys.GetGaloisKeysList())
-					if round != 2 {
+					if round < 2 {
 						canonical, err := keys.MarshalBinary()
 						require.NoError(t, err)
 						require.Equal(t, canonical, output.Bytes())

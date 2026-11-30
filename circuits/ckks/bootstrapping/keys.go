@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"time"
 
 	"github.com/cipherflow-fhe/lattigo/core/rlwe"
 	"github.com/cipherflow-fhe/lattigo/ring"
@@ -168,6 +169,20 @@ func (p Parameters) evaluationGaloisElements() []uint64 {
 // The visitor borrows the key only for the duration of the call unless it is the
 // bulk collector above. Temporary secrets remain alive for all linked keys.
 func (p Parameters) genEvaluationKeysSequential(skN1 *rlwe.SecretKey, visit func(int, io.WriterTo) error, evkParams ...rlwe.EvaluationKeyParameters) (skN2 *rlwe.SecretKey, err error) {
+	return p.genEvaluationKeysWithGalois(skN1, visit, nil, evkParams...)
+}
+
+func (p Parameters) genEvaluationKeysWithGalois(skN1 *rlwe.SecretKey, visit func(int, io.WriterTo) error, galois func(*rlwe.SecretKey) error, evkParams ...rlwe.EvaluationKeyParameters) (skN2 *rlwe.SecretKey, err error) {
+	return p.genEvaluationKeysPrepared(skN1, visit, galois, nil, nil, nil, evkParams...)
+}
+
+func (p Parameters) genEvaluationKeysPrepared(skN1 *rlwe.SecretKey, visit func(int, io.WriterTo) error, galois func(*rlwe.SecretKey) error, observe func(string, time.Duration), prepare, relinearization func(*rlwe.SecretKey) error, evkParams ...rlwe.EvaluationKeyParameters) (skN2 *rlwe.SecretKey, err error) {
+	report := func(name string, start time.Time) {
+		if observe != nil {
+			observe(name, time.Since(start))
+		}
+	}
+	mark := time.Now()
 	paramsN2 := p.BootstrappingParameters
 	kgen := rlwe.NewKeyGenerator(paramsN2)
 	if p.ResidualParameters.N() != paramsN2.N() {
@@ -180,6 +195,12 @@ func (p Parameters) genEvaluationKeysSequential(skN1 *rlwe.SecretKey, visit func
 		rlwe.ExtendBasisSmallNormAndCenterNTTMontgomery(ringQ, ringP, skN1.Value.Q, buff, skN2.Value.P)
 	}
 
+	report("bootstrapSecretPreparationMs", mark)
+	if prepare != nil {
+		if err = prepare(skN2); err != nil {
+			return nil, err
+		}
+	}
 	switchKey := func(slot int, key *rlwe.EvaluationKey) error {
 		if key == nil {
 			return visit(slot, nil)
@@ -189,6 +210,7 @@ func (p Parameters) genEvaluationKeysSequential(skN1 *rlwe.SecretKey, visit func
 	crossN := p.ResidualParameters.N() != paramsN2.N()
 	ci := p.ResidualParameters.RingType() == ring.ConjugateInvariant
 	for slot := 0; slot < 2; slot++ {
+		mark = time.Now()
 		var key *rlwe.EvaluationKey
 		if crossN && !ci {
 			if slot == 0 {
@@ -197,14 +219,17 @@ func (p Parameters) genEvaluationKeysSequential(skN1 *rlwe.SecretKey, visit func
 				key = kgen.GenEvaluationKeyNew(skN2, skN1, evkParams...)
 			}
 		}
+		report(fmt.Sprintf("bootstrapRingSwitch%dGenerationMs", slot), mark)
 		if err = switchKey(slot, key); err != nil {
 			return nil, err
 		}
 	}
 	var realToCmplx, cmplxToReal *rlwe.EvaluationKey
+	mark = time.Now()
 	if crossN && ci {
 		cmplxToReal, realToCmplx = kgen.GenEvaluationKeysForRingSwapNew(skN2, skN1, evkParams...)
 	}
+	report("bootstrapRingSwapGenerationMs", mark)
 	if err = switchKey(2, realToCmplx); err != nil {
 		return nil, err
 	}
@@ -221,6 +246,7 @@ func (p Parameters) genEvaluationKeysSequential(skN1 *rlwe.SecretKey, visit func
 			}
 		}
 	} else {
+		mark = time.Now()
 		paramsSparse, e := rlwe.NewParametersFromLiteral(rlwe.ParametersLiteral{
 			LogN: paramsN2.LogN(), Q: paramsN2.Q()[:1], P: paramsN2.P(),
 		})
@@ -229,15 +255,34 @@ func (p Parameters) genEvaluationKeysSequential(skN1 *rlwe.SecretKey, visit func
 		}
 		kgenSparse := rlwe.NewKeyGenerator(paramsSparse)
 		skSparse := kgenSparse.GenSecretKeyWithHammingWeightNew(p.EphemeralSecretWeight)
-		if err = switchKey(4, kgenSparse.GenEvaluationKeyNew(skN2, skSparse, evkParams...)); err != nil {
+		report("bootstrapSparseSecretPreparationMs", mark)
+		mark = time.Now()
+		denseToSparse := kgenSparse.GenEvaluationKeyNew(skN2, skSparse, evkParams...)
+		report("bootstrapDenseToSparseGenerationMs", mark)
+		if err = switchKey(4, denseToSparse); err != nil {
 			return nil, err
 		}
-		if err = switchKey(5, kgen.GenEvaluationKeyNew(skSparse, skN2, evkParams...)); err != nil {
+		mark = time.Now()
+		sparseToDense := kgen.GenEvaluationKeyNew(skSparse, skN2, evkParams...)
+		report("bootstrapSparseToDenseGenerationMs", mark)
+		if err = switchKey(5, sparseToDense); err != nil {
 			return nil, err
 		}
 	}
-	if err = visit(6, kgen.GenRelinearizationKeyNew(skN2, evkParams...)); err != nil {
-		return nil, err
+	if relinearization != nil {
+		if err = relinearization(skN2); err != nil {
+			return nil, err
+		}
+	} else {
+		mark = time.Now()
+		rlk := kgen.GenRelinearizationKeyNew(skN2, evkParams...)
+		report("bootstrapRelinearizationGenerationMs", mark)
+		if err = visit(6, rlk); err != nil {
+			return nil, err
+		}
+	}
+	if galois != nil {
+		return skN2, galois(skN2)
 	}
 	for _, galEl := range p.evaluationGaloisElements() {
 		if err = visit(7, kgen.GenGaloisKeyNew(galEl, skN2, evkParams...)); err != nil {
