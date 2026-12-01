@@ -706,32 +706,35 @@ func TestNativeConjugateInvariantBootstrapping(t *testing.T) {
 				evaluator, err := NewEvaluator(btpParams, btpKeys)
 				require.NoError(t, err)
 
-				values := make([]float64, params.MaxSlots())
-				for i := range values {
-					values[i] = sampling.RandFloat64(-1, 1)
+				count := btpParams.BootstrappingParameters.N() / params.N()
+				messages := make([][]float64, count)
+				cts := make([]rlwe.Ciphertext, count)
+				for i := range cts {
+					values := make([]float64, params.MaxSlots())
+					for j := range values {
+						values[j] = 0.03*float64(i+1) - 0.1 + 0.005*float64((j+3*i)%11)
+					}
+					messages[i] = values
+
+					plaintext := ckks.NewPlaintext(params, 0)
+					require.NoError(t, ecd.Encode(values, plaintext))
+					ct, err := enc.EncryptNew(plaintext)
+					require.NoError(t, err)
+					require.Equal(t, 0, ct.Level())
+					cts[i] = *ct
 				}
 
-				values[0] = 0.9238795325112867
-				values[1] = 0.9238795325112867
-				if len(values) > 2 {
-					values[2] = 0.9238795325112867
-					values[3] = 0.9238795325112867
+				outputs, err := evaluator.BootstrapMany(cts)
+				require.NoError(t, err)
+				require.Len(t, outputs, count)
+				for i := range outputs {
+					ct := &outputs[i]
+					require.Equal(t, params.N(), ct.Value[0].N())
+					require.Equal(t, params.MaxLevel(), ct.Level())
+					require.True(t, ct.Scale.Equal(params.DefaultScale()))
+					require.Equal(t, params.LogMaxDimensions(), ct.LogDimensions)
+					verifyTestVectorsBootstrapping(params, ecd, dec, messages[i], ct, t)
 				}
-
-				plaintext := ckks.NewPlaintext(params, 0)
-				require.NoError(t, ecd.Encode(values, plaintext))
-
-				ctQ0, err := enc.EncryptNew(plaintext)
-				require.NoError(t, err)
-				require.True(t, ctQ0.Level() == 0)
-
-				ctQL, err := evaluator.Bootstrap(ctQ0)
-				require.NoError(t, err)
-
-				require.True(t, ctQL.Level() == params.MaxLevel())
-				require.True(t, ctQL.Scale.Equal(params.DefaultScale()))
-
-				verifyTestVectorsBootstrapping(params, ecd, dec, values, ctQL, t)
 			})
 		})
 	}

@@ -45,6 +45,10 @@ type Evaluator struct {
 	// conjugate-invariant ring using the real DFT, without a domain switch.
 	nativeCI bool // @company CipherFlow
 
+	// xPow2PlusInvN2 holds the CI factors X^(2^i) + X^(-2^i) and their
+	// inverse butterfly multipliers in the bootstrapping ring.
+	xPow2PlusInvN2 []xPow2PlusInvStage // @company CipherFlow
+
 	SkDebug *rlwe.SecretKey
 
 	pool *rlwe.BufferPool
@@ -96,6 +100,9 @@ func NewEvaluator(btpParams Parameters, evk *EvaluationKeys) (eval *Evaluator, e
 	}
 	eval.xPow2N2 = rlwe.GenXPow2NTT(paramsN2.RingQ().AtLevel(0), paramsN2.LogN(), false)
 	eval.xPow2InvN2 = rlwe.GenXPow2NTT(paramsN2.RingQ(), paramsN2.LogN(), true)
+	if eval.nativeCI && paramsN1.N() < paramsN2.N() { // @company CipherFlow
+		eval.xPow2PlusInvN2 = genXPow2PlusInvNTT(paramsN2.RingQ().AtLevel(paramsN1.MaxLevel()), paramsN2.LogN()-paramsN1.LogN())
+	}
 
 	if btpParams.Mod1ParametersLiteral.Mod1Type == mod1.SinContinuous && btpParams.Mod1ParametersLiteral.DoubleAngle != 0 {
 		return nil, fmt.Errorf("cannot use double angle formula for Mod1Type = Sin -> must use Mod1Type = Cos")
@@ -273,38 +280,30 @@ func (eval Evaluator) BootstrapMany(cts []rlwe.Ciphertext) ([]rlwe.Ciphertext, e
 
 	case eval.nativeCI: // @company CipherFlow
 
-		// @company CipherFlow: the native CI path bootstraps each ciphertext
-		// independently, with no domain switch and no repacking. The standard
-		// packing aligns the odd ciphertext with an X-shift, which does not map
-		// onto the real-DFT slot subspace (only the even ciphertext of a packed
-		// pair survives), so a circuit ring larger than the residual ring is
-		// handled by a per-ciphertext ring-degree switch instead.
-		if len(cts) == 0 {
-			return cts, nil
-		}
+		if eval.ResidualParameters.N() != eval.BootstrappingParameters.N() {
+			// Switch, pack, bootstrap and unpack one CI group at a time.
+			for remaining := cts; len(remaining) != 0; {
+				size := eval.crossRingCIGroupSize(remaining)
+				group := remaining[:size]
+				packed := eval.switchAndPackCIN1ToN2(group)
 
-		n1 := eval.ResidualParameters.N()
-		n2 := eval.BootstrappingParameters.N()
-		logSlots := cts[0].LogSlots()
-		if n1 != n2 {
-			for i := range cts {
-				cts[i] = *eval.switchRingDegreeN1ToN2New(&cts[i])
-				cts[i].LogDimensions = eval.BootstrappingParameters.LogMaxDimensions()
+				booted, err := eval.Evaluate(packed)
+				if err != nil {
+					return nil, fmt.Errorf("cannot BootstrapMany: %w", err)
+				}
+
+				if err = eval.switchAndUnpackCIN2ToN1(booted, group); err != nil {
+					return nil, fmt.Errorf("cannot BootstrapMany: %w", err)
+				}
+				remaining = remaining[size:]
 			}
-		}
-
-		for i := range cts {
-			var ct *rlwe.Ciphertext
-			if ct, err = eval.Evaluate(&cts[i]); err != nil {
-				return nil, fmt.Errorf("cannot BootstrapMany: %w", err)
-			}
-			cts[i] = *ct
-		}
-
-		if n1 != n2 {
+		} else {
 			for i := range cts {
-				cts[i] = *eval.switchRingDegreeN2ToN1New(&cts[i])
-				cts[i].LogDimensions.Cols = logSlots
+				var ct *rlwe.Ciphertext
+				if ct, err = eval.Evaluate(&cts[i]); err != nil {
+					return nil, fmt.Errorf("cannot BootstrapMany: %w", err)
+				}
+				cts[i] = *ct
 			}
 		}
 
