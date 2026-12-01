@@ -21,6 +21,16 @@ extern const char *_GoStringPtr(_GoString_ s);
 /* Start of preamble from import "C" comments.  */
 
 
+#line 3 "memory.go"
+
+#include <stdint.h>
+typedef struct {
+    uint64_t heap_alloc, heap_inuse, heap_released, num_gc;
+    int64_t memory_limit;
+} LattiGoMemoryStats;
+
+
+
 #line 3 "objects.go"
 
 #include <stdint.h>
@@ -181,6 +191,12 @@ typedef struct { void *data; GoInt len; GoInt cap; } GoSlice;
 extern "C" {
 #endif
 
+
+// SetGoMemoryLimit changes the process-wide Go soft target. A negative value
+// queries the existing target, including a GOMEMLIMIT configured at startup.
+//
+extern GoInt64 SetGoMemoryLimit(GoInt64 bytes);
+extern void GetGoMemoryStats(LattiGoMemoryStats* out);
 extern void ReleaseHandle(GoUint64 handleID);
 extern void FreeGoString(char* s);
 extern ErrorStatus NewPlaintext(GoUint64 parameterHandle, Metadata* metadata, uint64_t* plaintextHandle);
