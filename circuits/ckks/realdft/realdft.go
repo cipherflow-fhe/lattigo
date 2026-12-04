@@ -70,6 +70,8 @@ type MatrixLiteral struct {
 	// in [1, LogSlots]: consecutive butterfly stages are merged (level
 	// collapsing) according to this grouping.
 	Levels []int
+	// FFTLayers specifies the number of FFT layers in each matrix, in evaluation order.
+	FFTLayers []int `json:",omitempty"`
 	// LogBSGSRatio is log2 of the baby-step giant-step ratio.
 	LogBSGSRatio int
 	// Scaling is an optional constant by which the whole transform is multiplied.
@@ -139,6 +141,9 @@ func NewMatrixFromLiteral(params ckks.Parameters, d MatrixLiteral, encoder *ckks
 	}
 	if d.Depth(false) < 1 || d.Depth(false) > d.LogSlots {
 		return Matrix{}, fmt.Errorf("cannot NewMatrixFromLiteral: sum(Levels)=%d must be in [1, LogSlots=%d]", d.Depth(false), d.LogSlots)
+	}
+	if err := d.validateFFTLayers(); err != nil {
+		return Matrix{}, fmt.Errorf("cannot NewMatrixFromLiteral: %w", err)
 	}
 
 	diags := d.genDiagonals()
@@ -480,6 +485,26 @@ func scaleDiagonals(diags ltcommon.Diagonals[float64], norm float64) ltcommon.Di
 	return diags
 }
 
+func (d MatrixLiteral) validateFFTLayers() error {
+	if d.FFTLayers == nil {
+		return nil
+	}
+	if depth := d.Depth(false); len(d.FFTLayers) != depth {
+		return fmt.Errorf("FFTLayers has %d entries, want %d", len(d.FFTLayers), depth)
+	}
+	remaining := d.LogSlots
+	for _, n := range d.FFTLayers {
+		if n <= 0 || n > remaining {
+			return fmt.Errorf("FFTLayers must be positive and sum to LogSlots=%d", d.LogSlots)
+		}
+		remaining -= n
+	}
+	if remaining != 0 {
+		return fmt.Errorf("FFTLayers must be positive and sum to LogSlots=%d", d.LogSlots)
+	}
+	return nil
+}
+
 // genDiagonals returns the ordered list of matrices to be applied sequentially.
 //
 // The factorization has d.Depth(false) matrices (one per rescale group): the
@@ -499,6 +524,23 @@ func (d MatrixLiteral) genDiagonals() []ltcommon.Diagonals[float64] {
 	}
 
 	maxDepth := d.Depth(false)
+	merge := d.FFTLayers
+	if merge == nil {
+		merge = make([]int, maxDepth)
+		remaining := d.LogSlots
+		for i := range merge {
+			groups := maxDepth - i
+			depth := (remaining + groups - 1) / groups
+			if d.Type == HomomorphicEncode {
+				merge[i] = depth
+			} else {
+				merge[maxDepth-1-i] = depth
+			}
+			remaining -= depth
+		}
+	} else if err := d.validateFFTLayers(); err != nil {
+		panic(err)
+	}
 	mats := make([]ltcommon.Diagonals[float64], 0, maxDepth)
 
 	// Spread the optional constant scaling uniformly across the maxDepth
@@ -534,21 +576,6 @@ func (d MatrixLiteral) genDiagonals() []ltcommon.Diagonals[float64] {
 		for m := N / 4; m >= 1; m >>= 1 {
 			stages = append(stages, scaleDiagonals(transposeDiagonals(N, buildLayer(roots, pow5, N, m)), perStageScale))
 		}
-	}
-
-	// Distributes the LogSlots stages across the maxDepth matrices (level
-	// collapsing). As in the standard DFT, the merging order differs between
-	// encode and decode because it impacts the total number of rotations.
-	merge := make([]int, maxDepth)
-	level := d.LogSlots
-	for i := 0; i < maxDepth; i++ {
-		depth := int(math.Ceil(float64(level) / float64(maxDepth-i)))
-		if d.Type == HomomorphicEncode {
-			merge[i] = depth
-		} else {
-			merge[maxDepth-1-i] = depth
-		}
-		level -= depth
 	}
 
 	// Merges the stages of each rescale group and applies the uniform scaling.

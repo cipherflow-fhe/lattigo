@@ -4,7 +4,6 @@ package dft
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"math/big"
 	"slices"
 
@@ -85,6 +84,8 @@ type MatrixLiteral struct {
 	Scaling      *big.Float // Default 1.0.
 	BitReversed  bool       // Default: False.
 	LogBSGSRatio int        // Default: 0.
+	// FFTLayers specifies the number of FFT layers in each matrix, in evaluation order.
+	FFTLayers []int `json:",omitempty"` // @company CipherFlow
 	// UseDefaultRotationKeys: if true, rotations are evaluated as chains of the default
 	// rotations ±2^i instead of being keyed exactly. Default: false.
 	UseDefaultRotationKeys bool // @company CipherFlow
@@ -116,6 +117,7 @@ func (d MatrixLiteral) toReal() realdft.MatrixLiteral {
 		LevelP:                 d.LevelP,
 		Levels:                 d.Levels,
 		LogBSGSRatio:           d.LogBSGSRatio,
+		FFTLayers:              d.FFTLayers,
 		Scaling:                d.Scaling,
 		UseDefaultRotationKeys: d.UseDefaultRotationKeys,
 	}
@@ -208,6 +210,9 @@ func NewMatrixFromLiteral(params ckks.Parameters, d MatrixLiteral, encoder *ckks
 			return Matrix{}, err
 		}
 		return Matrix{MatrixLiteral: d, Matrices: rm.Matrices}, nil
+	}
+	if err := validateFFTLayers(d.FFTLayers, d.LogSlots, d.Depth(false)); err != nil {
+		return Matrix{}, fmt.Errorf("cannot NewMatrixFromLiteral: %w", err)
 	}
 
 	logSlots := d.LogSlots
@@ -604,32 +609,11 @@ func (d MatrixLiteral) computeBootstrappingDFTIndexMap(logN int) (rotationMap []
 	bitreversed := d.BitReversed
 	maxDepth := d.Depth(false)
 
-	var level, depth, nextLevel int
-
-	level = logSlots
-
+	merge := fftPartition(d.FFTLayers, logSlots, maxDepth, ltType == HomomorphicEncode)
 	rotationMap = make([]map[int]bool, maxDepth)
 
-	// We compute the chain of merge in order or reverse order depending if its DFT or InvDFT because
-	// the way the levels are collapsed has an impact on the total number of rotations and keys to be
-	// stored. Ex. instead of using 255 + 64 plaintext vectors, we can use 127 + 128 plaintext vectors
-	// by reversing the order of the merging.
-	merge := make([]int, maxDepth)
-	for i := 0; i < maxDepth; i++ {
-
-		depth = int(math.Ceil(float64(level) / float64(maxDepth-i)))
-
-		if ltType == HomomorphicEncode {
-			merge[i] = depth
-		} else {
-			merge[len(merge)-i-1] = depth
-
-		}
-
-		level -= depth
-	}
-
-	level = logSlots
+	var nextLevel int
+	level := logSlots
 	for i := 0; i < maxDepth; i++ {
 
 		if logSlots < logN-1 && ltType == HomomorphicDecode && i == 0 && repacki2r {
@@ -734,9 +718,9 @@ func (d MatrixLiteral) GenMatrices(LogN int, prec uint) (plainVector []ltcommon.
 		pow5[i] &= (slots << 2) - 1
 	}
 
-	var fftLevel, depth, nextfftLevel int
-
-	fftLevel = logSlots
+	merge := fftPartition(d.FFTLayers, logSlots, maxDepth, ltType == HomomorphicEncode)
+	fftLevel := logSlots
+	var nextfftLevel int
 
 	var a, b, c [][]*bignum.Complex
 	if ltType == HomomorphicEncode {
@@ -747,26 +731,6 @@ func (d MatrixLiteral) GenMatrices(LogN int, prec uint) (plainVector []ltcommon.
 
 	plainVector = make([]ltcommon.Diagonals[*bignum.Complex], maxDepth)
 
-	// We compute the chain of merge in order or reverse order depending if its DFT or InvDFT because
-	// the way the levels are collapsed has an impact on the total number of rotations and keys to be
-	// stored. Ex. instead of using 255 + 64 plaintext vectors, we can use 127 + 128 plaintext vectors
-	// by reversing the order of the merging.
-	merge := make([]int, maxDepth)
-	for i := 0; i < maxDepth; i++ {
-
-		depth = int(math.Ceil(float64(fftLevel) / float64(maxDepth-i)))
-
-		if ltType == HomomorphicEncode {
-			merge[i] = depth
-		} else {
-			merge[len(merge)-i-1] = depth
-
-		}
-
-		fftLevel -= depth
-	}
-
-	fftLevel = logSlots
 	for i := 0; i < maxDepth; i++ {
 
 		if logSlots != logdSlots && ltType == HomomorphicDecode && i == 0 && imagRepack {

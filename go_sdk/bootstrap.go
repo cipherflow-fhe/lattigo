@@ -80,10 +80,9 @@ func CreateCkksBtpParameterFromResidualParameter(residualParameterHandle uint64,
 	defer recoverStatus(&status)
 
 	params := getObject[ckks.Parameters](residualParameterHandle)
-
 	btpParametersLit, ok := btpParamsByResidualLogN[params.LogN()]
 	if !ok {
-		return errorStatus(fmt.Errorf("cannot CreateCkksBtpParameterFromResidualParameter: no bootstrapping parameter set for a residual of LogN=%d", params.LogN()))
+		return errorStatus(fmt.Errorf("no bootstrapping parameter set for a residual of LogN=%d", params.LogN()))
 	}
 	bootLogN := btpParametersLit.GetLogN()
 
@@ -102,6 +101,21 @@ func CreateCkksBtpParameterFromResidualParameter(residualParameterHandle uint64,
 	}
 	btpParams.SlotsToCoeffsParameters.LogSlots = logSlots
 	btpParams.CoeffsToSlotsParameters.LogSlots = logSlots
+
+	// Match GPU Core's full-slot LogN=16 circuit so key generation and the
+	// CPU evaluator use the same Galois elements as the frontend task.
+	if bootLogN == 16 && btpParams.CoeffsToSlotsParameters.Depth(false) == 4 &&
+		btpParams.SlotsToCoeffsParameters.Depth(false) == 3 {
+		btpParams.CoeffsToSlotsParameters.LogBSGSRatio = 2
+		if ci {
+			btpParams.CoeffsToSlotsParameters.FFTLayers = []int{5, 3, 4, 4}
+			btpParams.SlotsToCoeffsParameters.LogBSGSRatio = 1
+		} else {
+			btpParams.CoeffsToSlotsParameters.FFTLayers = []int{4, 3, 4, 4}
+			btpParams.SlotsToCoeffsParameters.LogBSGSRatio = 2
+		}
+	}
+
 	// The circuit ring is larger than the residual ring, which shifts the message
 	// ratio of the modular reduction by the degree difference.
 	btpParams.Mod1ParametersLiteral.LogMessageRatio += bootLogN - params.LogN()

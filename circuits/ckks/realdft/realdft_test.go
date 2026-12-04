@@ -19,6 +19,7 @@ func TestMatrixLiteralMarshalling(t *testing.T) {
 		LevelQ:       12,
 		LevelP:       1,
 		Levels:       []int{1, 1, 1},
+		FFTLayers:    []int{3, 1, 2},
 		LogBSGSRatio: 2,
 	}
 
