@@ -105,6 +105,42 @@ typedef struct ErrorStatus {
 
 #include <stdint.h>
 
+#ifndef GO_SDK_ERROR_STATUS_DEFINED
+#define GO_SDK_ERROR_STATUS_DEFINED
+typedef struct ErrorStatus {
+    int code;
+    char* message;
+} ErrorStatus;
+#endif
+
+
+
+#line 3 "mp_bfv.go"
+
+#include <stdint.h>
+
+#ifndef GO_SDK_ERROR_STATUS_DEFINED
+#define GO_SDK_ERROR_STATUS_DEFINED
+typedef struct ErrorStatus {
+    int code;
+    char* message;
+} ErrorStatus;
+#endif
+
+
+
+#line 3 "mp_ckks.go"
+
+#include <stdint.h>
+
+#ifndef GO_SDK_ERROR_STATUS_DEFINED
+#define GO_SDK_ERROR_STATUS_DEFINED
+typedef struct ErrorStatus {
+    int code;
+    char* message;
+} ErrorStatus;
+#endif
+
 
 
 
@@ -255,6 +291,7 @@ extern ErrorStatus BfvDropLevel(GoUint64 evaluatorHandle, GoUint64 op0Ciphertext
 extern ErrorStatus BfvRescale(GoUint64 evaluatorHandle, GoUint64 op0CiphertextHandle, uint64_t* opOutCiphertextHandle);
 extern ErrorStatus BfvRotateColumns(GoUint64 evaluatorHandle, GoUint64 op0CiphertextHandle, int32_t* steps, GoInt length, uint8_t useNafDecomposedRotationKeys, uint64_t* opOutCiphertextHandles);
 extern ErrorStatus BfvRotateRows(GoUint64 evaluatorHandle, GoUint64 op0CiphertextHandle, uint64_t* opOutCiphertextHandle);
+extern ErrorStatus GetCkksMinimumLevelForRefresh(GoUint64 parameterHandle, GoFloat64 scale, GoInt count, int* minLevel, GoUint* logBound);
 extern ErrorStatus CreateCkksCustomParameter(GoInt logN, GoInt logDefaultScale, uint64_t* q, GoInt qLen, uint64_t* p, GoInt pLen, GoInt ringType, uint64_t* parameterHandle);
 extern ErrorStatus CopyCkksParameter(GoUint64 parameterHandle, uint64_t* targetHandle);
 extern ErrorStatus SerializeCkksParameter(GoUint64 parameterHandle, GoUint8** rawData, uint64_t* length, uint64_t* dataHandle);
@@ -318,54 +355,61 @@ extern void BfvPolyMulByPow2Inplace(GoUint64 parameter_handle, uint64_t* data, G
 extern void CkksPolyNttInplace(GoUint64 parameter_handle, uint64_t* data, GoInt level_q, GoInt level_p);
 extern void CkksPolyInvNttInplace(GoUint64 parameter_handle, uint64_t* data, GoInt level_q, GoInt level_p);
 extern void CkksPolyMulByPow2Inplace(GoUint64 parameter_handle, uint64_t* data, GoInt level_q, GoInt level_p, GoInt pow2);
-extern GoUint64 CreateRandomDBfvContext(GoUint64 context_handle, GoUint8* crs_seed, GoFloat64 sigma_smudging);
-extern GoUint64 GetDBfvBfvContext(GoUint64 context_handle);
-extern GoUint64 CreateCKGContext(GoUint64 context_handle);
-extern GoUint64 GenDBfvPublicKeyShare(GoUint64 context_handle);
-extern GoUint64 AggregateDBfvPublicKeyShare(GoUint64 context_handle, GoUint64 x0_share_handle, GoUint64 x1_share_handle);
-extern void SetDBfvPublicKey(GoUint64 context_handle, GoUint64 share_handle);
-extern GoUint64 SerializeDBfvPublicKeyShare(GoUint64 share_handle, GoUint8** raw_data, uint64_t* length);
-extern GoUint64 DeserializeDBfvPublicKeyShare(GoUint64 context_handle, GoUint8* raw_data, uint64_t length);
-extern GoUint64 CreateE2SContext(GoUint64 context_handle);
-extern GoUint64 GenDBfvE2SPublicAndSecretShare(GoUint64 context_handle, GoUint64 ciphertext_handle, uint64_t* secret_share_handle);
-extern GoUint64 AggregateDBfvE2SCKSShare(GoUint64 context_handle, GoUint64 x0_share_handle, GoUint64 x1_share_handle);
-extern GoUint64 GetDBfvE2SSecretShare(GoUint64 context_handle, GoUint64 ciphertext_handle, GoUint64 public_share_handle, GoUint64 secret_share_handle);
-extern GoUint64 AggregateDBfvAdditiveShare(GoUint64 context_handle, GoUint64 x0_share_handle, GoUint64 x1_share_handle);
-extern GoUint64 SetDBfvE2SPlaintextRingT(GoUint64 context_handle, GoUint64 secret_share_handle);
-extern GoUint64 SerializeDBfvCKSShare(GoUint64 share_handle, GoUint8** raw_data, uint64_t* length);
-extern GoUint64 DeserializeDBfvE2SCKSShare(GoUint64 context_handle, GoUint8* raw_data, uint64_t length);
-extern GoUint64 SerializeDBfvAdditiveShare(GoUint64 share_handle, GoUint8** raw_data, uint64_t* length);
-extern GoUint64 DeserializeDBfvAdditiveShare(GoUint64 context_handle, GoUint8* raw_data, uint64_t length);
-extern GoUint64 CreateS2EContext(GoUint64 context_handle);
-extern GoUint64 GenDBfvS2EPublicShare(GoUint64 context_handle, GoUint64 secret_share_handle);
-extern GoUint64 AggregateDBfvS2ECKSShare(GoUint64 context_handle, GoUint64 x0_share_handle, GoUint64 x1_share_handle);
-extern GoUint64 SetDBfvS2ECiphertext(GoUint64 context_handle, GoUint64 public_share_handle);
-extern GoUint64 DeserializeDBfvS2ECKSShare(GoUint64 context_handle, GoUint8* raw_data, uint64_t length);
-extern GoUint64 CreateRKGContext(GoUint64 context_handle);
-extern GoUint64 GenDBfvRelinKeyShareRoundOne(GoUint64 context_handle, uint64_t* eph_sk_handle);
-extern GoUint64 AggregateDBfvRelinKeyShare(GoUint64 context_handle, GoUint64 x0_share_handle, GoUint64 x1_share_handle);
-extern GoUint64 GenDBfvRelinKeyShareRoundTwo(GoUint64 context_handle, GoUint64 eph_sk_handle, GoUint64 share1_handle);
-extern void SetDBfvRelinKey(GoUint64 context_handle, GoUint64 share1_handle, GoUint64 share2_handle);
-extern GoUint64 SerializeDBfvRelinKeyShare(GoUint64 share_handle, GoUint8** raw_data, uint64_t* length);
-extern GoUint64 DeserializeDBfvRelinKeyShare(GoUint64 context_handle, GoUint8* raw_data, uint64_t length);
-extern GoUint64 CreateRTGContext(GoUint64 context_handle);
-extern GoInt GenDBfvGaloisKeyShare(GoUint64 context_handle, GoInt32* rots, GoInt rots_length, GoUint8 include_swap_rows, uint64_t* share_handles);
-extern GoInt AggregateDBfvGaloisKeyShare(GoUint64 context_handle, uint64_t* x0_share_handles, uint64_t* x1_share_handles, GoInt length, uint64_t* y_share_handles);
-extern void SetDBfvRotationKey(GoUint64 context_handle, GoInt32* rots, GoInt rots_length, GoUint8 include_swap_rows, uint64_t* share_handles);
-extern GoUint64 SerializeDBfvGaloisKeyShare(GoUint64 share_handle, GoUint8** raw_data, uint64_t* length);
-extern GoUint64 DeserializeDBfvGaloisKeyShare(GoUint64 context_handle, GoUint8* raw_data, uint64_t length);
-extern GoUint64 CreateRefreshContext(GoUint64 context_handle);
-extern GoUint64 GenDBfvRefreshShare(GoUint64 context_handle, GoUint64 ciphertext_handle);
-extern GoUint64 AggregateDBfvRefreshShare(GoUint64 context_handle, GoUint64 x0_share_handle, GoUint64 x1_share_handle);
-extern GoUint64 DBfvRefreshFinalize(GoUint64 context_handle, GoUint64 ciphertext_handle, GoUint64 share_handle);
-extern GoUint64 SerializeDBfvRefreshShare(GoUint64 share_handle, GoUint8** raw_data, uint64_t* length);
-extern GoUint64 DeserializeDBfvRefreshShare(GoUint64 context_handle, GoUint8* raw_data, uint64_t length);
-extern GoUint64 CreateRefreshAndPermuteContext(GoUint64 context_handle);
-extern GoUint64 GenDBfvRefreshAndPermuteShare(GoUint64 context_handle, GoUint64 ciphertext_handle, uint64_t* permute);
-extern GoUint64 AggregateDBfvRefreshAndPermuteShare(GoUint64 context_handle, GoUint64 x0_share_handle, GoUint64 x1_share_handle);
-extern GoUint64 DBfvRefreshAndPermuteTransform(GoUint64 context_handle, GoUint64 ciphertext_handle, uint64_t* permute, GoUint64 share_handle);
-extern GoUint64 SerializeDBfvRefreshAndPermuteShare(GoUint64 share_handle, GoUint8** raw_data, uint64_t* length);
-extern GoUint64 DeserializeDBfvvRefreshAndPermuteShare(GoUint64 context_handle, GoUint8* raw_data, uint64_t length);
+extern ErrorStatus CreateZeroSecretKey(GoUint64 parameterHandle, uint64_t* secretKeyHandle);
+extern ErrorStatus CreatePublicKeyProtocol(GoUint64 parameterHandle, uint64_t* protocolHandle);
+extern ErrorStatus SamplePublicKeyGenCRP(GoUint64 protocolHandle, GoUint8* seed, uint64_t* crpHandle);
+extern ErrorStatus AllocatePublicKeyGenShare(GoUint64 protocolHandle, uint64_t* shareHandle);
+extern ErrorStatus GenPublicKeyGenShare(GoUint64 protocolHandle, GoUint64 secretKeyHandle, GoUint64 crpHandle, GoUint64 shareHandle);
+extern ErrorStatus AggregatePublicKeyGenShares(GoUint64 protocolHandle, GoUint64 share1Handle, GoUint64 share2Handle, GoUint64 shareOutHandle);
+extern ErrorStatus GenCollectivePublicKey(GoUint64 protocolHandle, GoUint64 parameterHandle, GoUint64 shareHandle, GoUint64 crpHandle, uint64_t* publicKeyHandle);
+extern ErrorStatus SerializePublicKeyGenShare(GoUint64 shareHandle, GoUint8** rawData, uint64_t* length, uint64_t* dataHandle);
+extern ErrorStatus DeserializePublicKeyGenShare(GoUint8* rawData, uint64_t length, uint64_t* shareHandle);
+extern ErrorStatus CreateKeySwitchProtocol(GoUint64 parameterHandle, GoFloat64 sigma, uint64_t* protocolHandle);
+extern ErrorStatus AllocateKeySwitchShare(GoUint64 protocolHandle, GoInt level, uint64_t* shareHandle);
+extern ErrorStatus GenKeySwitchShare(GoUint64 protocolHandle, GoUint64 secretKeyInHandle, GoUint64 secretKeyOutHandle, GoUint64 ciphertextHandle, GoUint64 shareOutHandle);
+extern ErrorStatus AggregateKeySwitchShares(GoUint64 protocolHandle, GoUint64 share1Handle, GoUint64 share2Handle, GoUint64 shareOutHandle);
+extern ErrorStatus FinalizeKeySwitch(GoUint64 protocolHandle, GoUint64 ciphertextInHandle, GoUint64 aggregateHandle, GoUint64 ciphertextOutHandle);
+extern ErrorStatus CreatePublicKeySwitchProtocol(GoUint64 parameterHandle, GoFloat64 sigma, uint64_t* protocolHandle);
+extern ErrorStatus AllocatePublicKeySwitchShare(GoUint64 protocolHandle, GoInt level, uint64_t* shareHandle);
+extern ErrorStatus GenPublicKeySwitchShare(GoUint64 protocolHandle, GoUint64 secretKeyHandle, GoUint64 recipientKeyHandle, GoUint64 ciphertextHandle, GoUint64 shareOutHandle);
+extern ErrorStatus AggregatePublicKeySwitchShares(GoUint64 protocolHandle, GoUint64 share1Handle, GoUint64 share2Handle, GoUint64 shareOutHandle);
+extern ErrorStatus FinalizePublicKeySwitch(GoUint64 protocolHandle, GoUint64 ciphertextInHandle, GoUint64 aggregateHandle, GoUint64 ciphertextOutHandle);
+extern ErrorStatus SerializeKeySwitchShare(GoUint64 shareHandle, GoUint8** rawData, uint64_t* length, uint64_t* dataHandle);
+extern ErrorStatus DeserializeKeySwitchShare(GoUint8* rawData, uint64_t length, uint64_t* shareHandle);
+extern ErrorStatus SerializePublicKeySwitchShare(GoUint64 shareHandle, GoUint8** rawData, uint64_t* length, uint64_t* dataHandle);
+extern ErrorStatus DeserializePublicKeySwitchShare(GoUint8* rawData, uint64_t length, uint64_t* shareHandle);
+extern ErrorStatus SerializeRefreshShare(GoUint64 shareHandle, GoUint8** rawData, uint64_t* length, uint64_t* dataHandle);
+extern ErrorStatus DeserializeRefreshShare(GoUint8* rawData, uint64_t length, uint64_t* shareHandle);
+extern ErrorStatus CreateRelinKeyProtocol(GoUint64 parameterHandle, uint64_t* protocolHandle);
+extern ErrorStatus SampleRelinKeyGenCRP(GoUint64 protocolHandle, GoUint8* seed, uint64_t* crpHandle);
+extern ErrorStatus AllocateRelinKeyGenShares(GoUint64 protocolHandle, uint64_t* ephemeralHandle, uint64_t* roundOneHandle, uint64_t* roundTwoHandle);
+extern ErrorStatus GenRelinKeyGenShareRoundOne(GoUint64 protocolHandle, GoUint64 secretKeyHandle, GoUint64 crpHandle, GoUint64 ephemeralHandle, GoUint64 shareOutHandle);
+extern ErrorStatus GenRelinKeyGenShareRoundTwo(GoUint64 protocolHandle, GoUint64 secretKeyHandle, GoUint64 ephemeralHandle, GoUint64 roundOneHandle, GoUint64 shareOutHandle);
+extern ErrorStatus AggregateRelinKeyGenShares(GoUint64 protocolHandle, GoUint64 share1Handle, GoUint64 share2Handle, GoUint64 shareOutHandle);
+extern ErrorStatus GenCollectiveRelinKey(GoUint64 protocolHandle, GoUint64 parameterHandle, GoUint64 roundOneHandle, GoUint64 roundTwoHandle, uint64_t* relinKeyHandle);
+extern ErrorStatus SerializeRelinKeyGenShare(GoUint64 shareHandle, GoUint8** rawData, uint64_t* length, uint64_t* dataHandle);
+extern ErrorStatus DeserializeRelinKeyGenShare(GoUint8* rawData, uint64_t length, uint64_t* shareHandle);
+extern ErrorStatus CreateGaloisKeyProtocol(GoUint64 parameterHandle, uint64_t* protocolHandle);
+extern ErrorStatus SampleGaloisKeyGenCRP(GoUint64 protocolHandle, GoUint8* seed, uint64_t* crpHandle);
+extern ErrorStatus AllocateGaloisKeyGenShare(GoUint64 protocolHandle, uint64_t* shareHandle);
+extern ErrorStatus GenGaloisKeyGenShare(GoUint64 protocolHandle, GoUint64 secretKeyHandle, GoUint64 galoisElement, GoUint64 crpHandle, GoUint64 shareOutHandle);
+extern ErrorStatus AggregateGaloisKeyGenShares(GoUint64 protocolHandle, GoUint64 share1Handle, GoUint64 share2Handle, GoUint64 shareOutHandle);
+extern ErrorStatus GenCollectiveGaloisKey(GoUint64 protocolHandle, GoUint64 parameterHandle, GoUint64 shareHandle, GoUint64 crpHandle, uint64_t* galoisKeyHandle);
+extern ErrorStatus SerializeGaloisKeyGenShare(GoUint64 shareHandle, GoUint8** rawData, uint64_t* length, uint64_t* dataHandle);
+extern ErrorStatus DeserializeGaloisKeyGenShare(GoUint8* rawData, uint64_t length, uint64_t* shareHandle);
+extern ErrorStatus GetGaloisElementsForRotations(GoUint64 parameterHandle, int32_t* rotations, GoInt rotationCount, GoUint8 includeConjugation, uint64_t* galoisElements);
+extern ErrorStatus CreateBfvRefreshProtocol(GoUint64 parameterHandle, GoFloat64 noiseSigma, uint64_t* protocolHandle);
+extern ErrorStatus SampleBfvRefreshCRP(GoUint64 protocolHandle, GoUint64 parameterHandle, GoUint8* seed, GoUint64 sequence, uint64_t* crpHandle);
+extern ErrorStatus AllocateBfvRefreshShare(GoUint64 protocolHandle, GoInt inputLevel, GoInt outputLevel, uint64_t* shareHandle);
+extern ErrorStatus GenBfvRefreshShare(GoUint64 protocolHandle, GoUint64 secretKeyHandle, GoUint64 ciphertextHandle, GoUint64 crpHandle, GoUint64 shareOutHandle);
+extern ErrorStatus AggregateBfvRefreshShares(GoUint64 protocolHandle, GoUint64 share1Handle, GoUint64 share2Handle, GoUint64 shareOutHandle);
+extern ErrorStatus FinalizeBfvRefresh(GoUint64 protocolHandle, GoUint64 parameterHandle, GoUint64 ciphertextHandle, GoUint64 crpHandle, GoUint64 aggregateHandle, uint64_t* outputHandle);
+extern ErrorStatus CreateCkksRefreshProtocol(GoUint64 parameterHandle, GoFloat64 noiseSigma, uint64_t* protocolHandle);
+extern ErrorStatus SampleCkksRefreshCRP(GoUint64 protocolHandle, GoUint64 parameterHandle, GoUint8* seed, GoUint64 sequence, uint64_t* crpHandle);
+extern ErrorStatus AllocateCkksRefreshShare(GoUint64 protocolHandle, GoInt inputLevel, GoInt outputLevel, uint64_t* shareHandle);
+extern ErrorStatus GenCkksRefreshShare(GoUint64 protocolHandle, GoUint64 secretKeyHandle, GoUint64 ciphertextHandle, GoUint64 crpHandle, GoUint64 shareOutHandle, GoUint logBound);
+extern ErrorStatus AggregateCkksRefreshShares(GoUint64 protocolHandle, GoUint64 share1Handle, GoUint64 share2Handle, GoUint64 shareOutHandle);
+extern ErrorStatus FinalizeCkksRefresh(GoUint64 protocolHandle, GoUint64 parameterHandle, GoUint64 ciphertextHandle, GoUint64 crpHandle, GoUint64 aggregateHandle, uint64_t* outputHandle);
 
 #ifdef __cplusplus
 }

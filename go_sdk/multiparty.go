@@ -2,242 +2,591 @@ package main
 
 /*
 #include <stdint.h>
+
+#ifndef GO_SDK_ERROR_STATUS_DEFINED
+#define GO_SDK_ERROR_STATUS_DEFINED
+typedef struct ErrorStatus {
+    int code;
+    char* message;
+} ErrorStatus;
+#endif
 */
 import "C"
 
-//export CreateRandomDBfvContext
-func CreateRandomDBfvContext(context_handle uint64, crs_seed *byte, sigma_smudging float64) uint64 {
-	return 0
+import (
+	"crypto/sha256"
+	"fmt"
+	"math"
+	"unsafe"
+
+	"github.com/cipherflow-fhe/lattigo/core/rlwe"
+	"github.com/cipherflow-fhe/lattigo/multiparty"
+	"github.com/cipherflow-fhe/lattigo/ring"
+	"github.com/cipherflow-fhe/lattigo/utils/sampling"
+)
+
+//export CreateZeroSecretKey
+func CreateZeroSecretKey(parameterHandle uint64, secretKeyHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	secretKey := rlwe.NewSecretKey(getObjectAs[rlwe.ParameterProvider](parameterHandle))
+	*secretKeyHandle = C.uint64_t(insertObject(secretKey))
+	return okStatus()
 }
 
-//export GetDBfvBfvContext
-func GetDBfvBfvContext(context_handle uint64) uint64 {
-	return 0
+//export CreatePublicKeyProtocol
+func CreatePublicKeyProtocol(parameterHandle uint64, protocolHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	params := getObjectAs[rlwe.ParameterProvider](parameterHandle)
+	protocol := multiparty.NewPublicKeyGenProtocol(params)
+	*protocolHandle = C.uint64_t(insertObject(&protocol))
+	return okStatus()
 }
 
-//export CreateCKGContext
-func CreateCKGContext(context_handle uint64) uint64 {
-	return 0
+//export SamplePublicKeyGenCRP
+func SamplePublicKeyGenCRP(protocolHandle uint64, seed *byte, crpHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.PublicKeyGenProtocol](protocolHandle)
+	key := unsafe.Slice(seed, 32)
+	derived := sha256.Sum256(append([]byte("lattisense/ckg-crp/v1"), key...))
+	crs, err := sampling.NewKeyedPRNG(derived[:])
+	if err != nil {
+		return errorStatus(err)
+	}
+	crp := protocol.SampleCRP(crs)
+	*crpHandle = C.uint64_t(insertObject(&crp))
+	return okStatus()
 }
 
-//export GenDBfvPublicKeyShare
-func GenDBfvPublicKeyShare(context_handle uint64) uint64 {
-	return 0
+//export AllocatePublicKeyGenShare
+func AllocatePublicKeyGenShare(protocolHandle uint64, shareHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	share := getObject[multiparty.PublicKeyGenProtocol](protocolHandle).AllocateShare()
+	*shareHandle = C.uint64_t(insertObject(&share))
+	return okStatus()
 }
 
-//export AggregateDBfvPublicKeyShare
-func AggregateDBfvPublicKeyShare(context_handle uint64, x0_share_handle uint64, x1_share_handle uint64) uint64 {
-	return 0
+//export GenPublicKeyGenShare
+func GenPublicKeyGenShare(protocolHandle, secretKeyHandle, crpHandle, shareHandle uint64) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	getObject[multiparty.PublicKeyGenProtocol](protocolHandle).GenShare(
+		getObject[rlwe.SecretKey](secretKeyHandle),
+		*getObject[multiparty.PublicKeyGenCRP](crpHandle),
+		getObject[multiparty.PublicKeyGenShare](shareHandle),
+	)
+	return okStatus()
 }
 
-//export SetDBfvPublicKey
-func SetDBfvPublicKey(context_handle uint64, share_handle uint64) {
+//export AggregatePublicKeyGenShares
+func AggregatePublicKeyGenShares(protocolHandle, share1Handle, share2Handle, shareOutHandle uint64) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	getObject[multiparty.PublicKeyGenProtocol](protocolHandle).AggregateShares(
+		*getObject[multiparty.PublicKeyGenShare](share1Handle),
+		*getObject[multiparty.PublicKeyGenShare](share2Handle),
+		getObject[multiparty.PublicKeyGenShare](shareOutHandle),
+	)
+	return okStatus()
 }
 
-//export SerializeDBfvPublicKeyShare
-func SerializeDBfvPublicKeyShare(share_handle uint64, raw_data **byte, length *C.uint64_t) uint64 {
-	return 0
+//export GenCollectivePublicKey
+func GenCollectivePublicKey(protocolHandle, parameterHandle, shareHandle, crpHandle uint64, publicKeyHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	pk := rlwe.NewPublicKey(getObjectAs[rlwe.ParameterProvider](parameterHandle))
+	getObject[multiparty.PublicKeyGenProtocol](protocolHandle).GenPublicKey(
+		*getObject[multiparty.PublicKeyGenShare](shareHandle),
+		*getObject[multiparty.PublicKeyGenCRP](crpHandle), pk,
+	)
+	*publicKeyHandle = C.uint64_t(insertObject(pk))
+	return okStatus()
 }
 
-//export DeserializeDBfvPublicKeyShare
-func DeserializeDBfvPublicKeyShare(context_handle uint64, raw_data *byte, length C.uint64_t) uint64 {
-	return 0
+//export SerializePublicKeyGenShare
+func SerializePublicKeyGenShare(shareHandle uint64, rawData **byte, length, dataHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	data, err := getObject[multiparty.PublicKeyGenShare](shareHandle).MarshalBinary()
+	if err != nil {
+		return errorStatus(err)
+	}
+	*rawData = unsafe.SliceData(data)
+	*length = C.uint64_t(len(data))
+	*dataHandle = C.uint64_t(insertObject(data))
+	return okStatus()
 }
 
-//export CreateE2SContext
-func CreateE2SContext(context_handle uint64) uint64 {
-	return 0
+//export DeserializePublicKeyGenShare
+func DeserializePublicKeyGenShare(rawData *byte, length C.uint64_t, shareHandle *C.uint64_t) (status C.ErrorStatus) {
+	status = okStatus()
+	defer recoverStatus(&status)
+
+	if rawData == nil && length != 0 {
+		return errorStatus(fmt.Errorf("public key generation share data is nil"))
+	}
+
+	var data []byte
+	if length != 0 {
+		data = unsafe.Slice(rawData, int(length))
+	}
+
+	share := new(multiparty.PublicKeyGenShare)
+	if err := share.UnmarshalBinary(data); err != nil {
+		return errorStatus(err)
+	}
+	*shareHandle = C.uint64_t(insertObject(share))
+	return status
 }
 
-//export GenDBfvE2SPublicAndSecretShare
-func GenDBfvE2SPublicAndSecretShare(context_handle uint64, ciphertext_handle uint64, secret_share_handle *C.uint64_t) uint64 {
-	return 0
+//export CreateKeySwitchProtocol
+func CreateKeySwitchProtocol(parameterHandle uint64, sigma float64, protocolHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	params := getObjectAs[rlwe.ParameterProvider](parameterHandle)
+	protocol, err := multiparty.NewKeySwitchProtocol(params, ring.DiscreteGaussian{Sigma: sigma})
+	if err != nil {
+		return errorStatus(err)
+	}
+	*protocolHandle = C.uint64_t(insertObject(&protocol))
+	return okStatus()
 }
 
-//export AggregateDBfvE2SCKSShare
-func AggregateDBfvE2SCKSShare(context_handle uint64, x0_share_handle uint64, x1_share_handle uint64) uint64 {
-	return 0
+//export AllocateKeySwitchShare
+func AllocateKeySwitchShare(protocolHandle uint64, level int, shareHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	share := getObject[multiparty.KeySwitchProtocol](protocolHandle).AllocateShare(level)
+	*shareHandle = C.uint64_t(insertObject(&share))
+	return okStatus()
 }
 
-//export GetDBfvE2SSecretShare
-func GetDBfvE2SSecretShare(context_handle uint64, ciphertext_handle uint64, public_share_handle uint64, secret_share_handle uint64) uint64 {
-	return 0
+//export GenKeySwitchShare
+func GenKeySwitchShare(protocolHandle, secretKeyInHandle, secretKeyOutHandle, ciphertextHandle, shareOutHandle uint64) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.KeySwitchProtocol](protocolHandle)
+	skIn := getObject[rlwe.SecretKey](secretKeyInHandle)
+	skOut := getObject[rlwe.SecretKey](secretKeyOutHandle)
+	ct := getObject[rlwe.Ciphertext](ciphertextHandle)
+	share := getObject[multiparty.KeySwitchShare](shareOutHandle)
+	if ct.MetaData == nil || ct.Degree() != 1 || ct.IsMontgomery || ct.IsRingT {
+		return errorStatus(fmt.Errorf("key switch requires a degree-one non-Montgomery RingQ ciphertext"))
+	}
+	protocol.GenShare(skIn, skOut, ct, share)
+	return okStatus()
 }
 
-//export AggregateDBfvAdditiveShare
-func AggregateDBfvAdditiveShare(context_handle uint64, x0_share_handle uint64, x1_share_handle uint64) uint64 {
-	return 0
+//export AggregateKeySwitchShares
+func AggregateKeySwitchShares(protocolHandle, share1Handle, share2Handle, shareOutHandle uint64) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.KeySwitchProtocol](protocolHandle)
+	share1 := getObject[multiparty.KeySwitchShare](share1Handle)
+	share2 := getObject[multiparty.KeySwitchShare](share2Handle)
+	shareOut := getObject[multiparty.KeySwitchShare](shareOutHandle)
+	if err := protocol.AggregateShares(*share1, *share2, shareOut); err != nil {
+		return errorStatus(err)
+	}
+	return okStatus()
 }
 
-//export SetDBfvE2SPlaintextRingT
-func SetDBfvE2SPlaintextRingT(context_handle uint64, secret_share_handle uint64) uint64 {
-	return 0
+//export FinalizeKeySwitch
+func FinalizeKeySwitch(protocolHandle, ciphertextInHandle, aggregateHandle, ciphertextOutHandle uint64) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.KeySwitchProtocol](protocolHandle)
+	ct := getObject[rlwe.Ciphertext](ciphertextInHandle)
+	aggregate := getObject[multiparty.KeySwitchShare](aggregateHandle)
+	out := getObject[rlwe.Ciphertext](ciphertextOutHandle)
+	protocol.KeySwitch(ct, *aggregate, out)
+	return okStatus()
 }
 
-//export SerializeDBfvCKSShare
-func SerializeDBfvCKSShare(share_handle uint64, raw_data **byte, length *C.uint64_t) uint64 {
-	return 0
+//export CreatePublicKeySwitchProtocol
+func CreatePublicKeySwitchProtocol(parameterHandle uint64, sigma float64, protocolHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	params := getObjectAs[rlwe.ParameterProvider](parameterHandle).GetRLWEParameters()
+	if !(sigma > 0) || math.IsInf(sigma, 0) {
+		return errorStatus(fmt.Errorf("collective output noise sigma must be positive and finite"))
+	}
+	protocol, err := multiparty.NewPublicKeySwitchProtocol(params, ring.DiscreteGaussian{Sigma: sigma, Bound: 6 * sigma})
+	if err != nil {
+		return errorStatus(err)
+	}
+	*protocolHandle = C.uint64_t(insertObject(&protocol))
+	return okStatus()
 }
 
-//export DeserializeDBfvE2SCKSShare
-func DeserializeDBfvE2SCKSShare(context_handle uint64, raw_data *byte, length C.uint64_t) uint64 {
-	return 0
+//export AllocatePublicKeySwitchShare
+func AllocatePublicKeySwitchShare(protocolHandle uint64, level int, shareHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	share := getObject[multiparty.PublicKeySwitchProtocol](protocolHandle).AllocateShare(level)
+	*shareHandle = C.uint64_t(insertObject(&share))
+	return okStatus()
 }
 
-//export SerializeDBfvAdditiveShare
-func SerializeDBfvAdditiveShare(share_handle uint64, raw_data **byte, length *C.uint64_t) uint64 {
-	return 0
+//export GenPublicKeySwitchShare
+func GenPublicKeySwitchShare(protocolHandle, secretKeyHandle, recipientKeyHandle, ciphertextHandle, shareOutHandle uint64) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.PublicKeySwitchProtocol](protocolHandle)
+	sk := getObject[rlwe.SecretKey](secretKeyHandle)
+	pk := getObject[rlwe.PublicKey](recipientKeyHandle)
+	ct := getObject[rlwe.Ciphertext](ciphertextHandle)
+	share := getObject[multiparty.PublicKeySwitchShare](shareOutHandle)
+	if ct.MetaData == nil || ct.Degree() != 1 || ct.IsMontgomery || ct.IsRingT {
+		return errorStatus(fmt.Errorf("public key switch requires a degree-one non-Montgomery RingQ ciphertext"))
+	}
+	protocol.GenShare(sk, pk, ct, share)
+	return okStatus()
 }
 
-//export DeserializeDBfvAdditiveShare
-func DeserializeDBfvAdditiveShare(context_handle uint64, raw_data *byte, length C.uint64_t) uint64 {
-	return 0
+//export AggregatePublicKeySwitchShares
+func AggregatePublicKeySwitchShares(protocolHandle, share1Handle, share2Handle, shareOutHandle uint64) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.PublicKeySwitchProtocol](protocolHandle)
+	share1 := getObject[multiparty.PublicKeySwitchShare](share1Handle)
+	share2 := getObject[multiparty.PublicKeySwitchShare](share2Handle)
+	shareOut := getObject[multiparty.PublicKeySwitchShare](shareOutHandle)
+	if err := protocol.AggregateShares(*share1, *share2, shareOut); err != nil {
+		return errorStatus(err)
+	}
+	return okStatus()
 }
 
-//export CreateS2EContext
-func CreateS2EContext(context_handle uint64) uint64 {
-	return 0
+//export FinalizePublicKeySwitch
+func FinalizePublicKeySwitch(protocolHandle, ciphertextInHandle, aggregateHandle, ciphertextOutHandle uint64) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.PublicKeySwitchProtocol](protocolHandle)
+	ct := getObject[rlwe.Ciphertext](ciphertextInHandle)
+	aggregate := getObject[multiparty.PublicKeySwitchShare](aggregateHandle)
+	out := getObject[rlwe.Ciphertext](ciphertextOutHandle)
+	protocol.KeySwitch(ct, *aggregate, out)
+	return okStatus()
 }
 
-//export GenDBfvS2EPublicShare
-func GenDBfvS2EPublicShare(context_handle uint64, secret_share_handle uint64) uint64 {
-	return 0
+//export SerializeKeySwitchShare
+func SerializeKeySwitchShare(shareHandle uint64, rawData **byte, length, dataHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	data, err := getObject[multiparty.KeySwitchShare](shareHandle).MarshalBinary()
+	if err != nil {
+		return errorStatus(err)
+	}
+	*rawData = unsafe.SliceData(data)
+	*length = C.uint64_t(len(data))
+	*dataHandle = C.uint64_t(insertObject(data))
+	return okStatus()
 }
 
-//export AggregateDBfvS2ECKSShare
-func AggregateDBfvS2ECKSShare(context_handle uint64, x0_share_handle uint64, x1_share_handle uint64) uint64 {
-	return 0
+//export DeserializeKeySwitchShare
+func DeserializeKeySwitchShare(rawData *byte, length C.uint64_t, shareHandle *C.uint64_t) (status C.ErrorStatus) {
+	status = okStatus()
+	defer recoverStatus(&status)
+
+	if rawData == nil && length != 0 {
+		return errorStatus(fmt.Errorf("key switch share data is nil"))
+	}
+
+	var data []byte
+	if length != 0 {
+		data = unsafe.Slice(rawData, int(length))
+	}
+
+	share := new(multiparty.KeySwitchShare)
+	if err := share.UnmarshalBinary(data); err != nil {
+		return errorStatus(err)
+	}
+	*shareHandle = C.uint64_t(insertObject(share))
+	return status
 }
 
-//export SetDBfvS2ECiphertext
-func SetDBfvS2ECiphertext(context_handle uint64, public_share_handle uint64) uint64 {
-	return 0
+//export SerializePublicKeySwitchShare
+func SerializePublicKeySwitchShare(shareHandle uint64, rawData **byte, length, dataHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	data, err := getObject[multiparty.PublicKeySwitchShare](shareHandle).MarshalBinary()
+	if err != nil {
+		return errorStatus(err)
+	}
+	*rawData = unsafe.SliceData(data)
+	*length = C.uint64_t(len(data))
+	*dataHandle = C.uint64_t(insertObject(data))
+	return okStatus()
 }
 
-//export DeserializeDBfvS2ECKSShare
-func DeserializeDBfvS2ECKSShare(context_handle uint64, raw_data *byte, length C.uint64_t) uint64 {
-	return 0
+//export DeserializePublicKeySwitchShare
+func DeserializePublicKeySwitchShare(rawData *byte, length C.uint64_t, shareHandle *C.uint64_t) (status C.ErrorStatus) {
+	status = okStatus()
+	defer recoverStatus(&status)
+
+	if rawData == nil && length != 0 {
+		return errorStatus(fmt.Errorf("public key switch share data is nil"))
+	}
+
+	var data []byte
+	if length != 0 {
+		data = unsafe.Slice(rawData, int(length))
+	}
+
+	share := new(multiparty.PublicKeySwitchShare)
+	if err := share.UnmarshalBinary(data); err != nil {
+		return errorStatus(err)
+	}
+	*shareHandle = C.uint64_t(insertObject(share))
+	return status
 }
 
-//export CreateRKGContext
-func CreateRKGContext(context_handle uint64) uint64 {
-	return 0
+//export SerializeRefreshShare
+func SerializeRefreshShare(shareHandle uint64, rawData **byte, length, dataHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	data, err := getObject[multiparty.RefreshShare](shareHandle).MarshalBinary()
+	if err != nil {
+		return errorStatus(err)
+	}
+	*rawData = unsafe.SliceData(data)
+	*length = C.uint64_t(len(data))
+	*dataHandle = C.uint64_t(insertObject(data))
+	return okStatus()
 }
 
-//export GenDBfvRelinKeyShareRoundOne
-func GenDBfvRelinKeyShareRoundOne(context_handle uint64, eph_sk_handle *C.uint64_t) uint64 {
-	return 0
+//export DeserializeRefreshShare
+func DeserializeRefreshShare(rawData *byte, length C.uint64_t, shareHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	if rawData == nil && length != 0 {
+		return errorStatus(fmt.Errorf("refresh share data is nil"))
+	}
+	share := new(multiparty.RefreshShare)
+	if err := share.UnmarshalBinary(unsafe.Slice(rawData, int(length))); err != nil {
+		return errorStatus(err)
+	}
+	*shareHandle = C.uint64_t(insertObject(share))
+	return okStatus()
 }
 
-//export AggregateDBfvRelinKeyShare
-func AggregateDBfvRelinKeyShare(context_handle uint64, x0_share_handle uint64, x1_share_handle uint64) uint64 {
-	return 0
+//export CreateRelinKeyProtocol
+func CreateRelinKeyProtocol(parameterHandle uint64, protocolHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := multiparty.NewRelinearizationKeyGenProtocol(getObjectAs[rlwe.ParameterProvider](parameterHandle))
+	*protocolHandle = C.uint64_t(insertObject(&protocol))
+	return okStatus()
 }
 
-//export GenDBfvRelinKeyShareRoundTwo
-func GenDBfvRelinKeyShareRoundTwo(context_handle uint64, eph_sk_handle uint64, share1_handle uint64) uint64 {
-	return 0
+//export SampleRelinKeyGenCRP
+func SampleRelinKeyGenCRP(protocolHandle uint64, seed *byte, crpHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	key := unsafe.Slice(seed, 32)
+	derived := sha256.Sum256(append([]byte("lattisense/rkg-crp/v1"), key...))
+	crs, err := sampling.NewKeyedPRNG(derived[:])
+	if err != nil {
+		return errorStatus(err)
+	}
+	protocol := getObject[multiparty.RelinearizationKeyGenProtocol](protocolHandle)
+	crp := protocol.SampleCRP(crs)
+	*crpHandle = C.uint64_t(insertObject(&crp))
+	return okStatus()
 }
 
-//export SetDBfvRelinKey
-func SetDBfvRelinKey(context_handle uint64, share1_handle uint64, share2_handle uint64) {
+//export AllocateRelinKeyGenShares
+func AllocateRelinKeyGenShares(protocolHandle uint64, ephemeralHandle, roundOneHandle, roundTwoHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.RelinearizationKeyGenProtocol](protocolHandle)
+	ephemeral, roundOne, roundTwo := protocol.AllocateShare()
+	// Store a consumable key slot, not a serializable SecretKey handle.
+	*ephemeralHandle = C.uint64_t(insertObject(&ephemeral))
+	*roundOneHandle = C.uint64_t(insertObject(&roundOne))
+	*roundTwoHandle = C.uint64_t(insertObject(&roundTwo))
+	return okStatus()
 }
 
-//export SerializeDBfvRelinKeyShare
-func SerializeDBfvRelinKeyShare(share_handle uint64, raw_data **byte, length *C.uint64_t) uint64 {
-	return 0
+//export GenRelinKeyGenShareRoundOne
+func GenRelinKeyGenShareRoundOne(protocolHandle, secretKeyHandle, crpHandle, ephemeralHandle, shareOutHandle uint64) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.RelinearizationKeyGenProtocol](protocolHandle)
+	sk := getObject[rlwe.SecretKey](secretKeyHandle)
+	crp := getObject[multiparty.RelinearizationKeyGenCRP](crpHandle)
+	ephemeral := getObject[*rlwe.SecretKey](ephemeralHandle)
+	out := getObject[multiparty.RelinearizationKeyGenShare](shareOutHandle)
+	if *ephemeral == nil || out.Degree() != 1 {
+		return errorStatus(fmt.Errorf("invalid relinearization key generation round-one state"))
+	}
+	protocol.GenShareRoundOne(sk, *crp, *ephemeral, out)
+	return okStatus()
 }
 
-//export DeserializeDBfvRelinKeyShare
-func DeserializeDBfvRelinKeyShare(context_handle uint64, raw_data *byte, length C.uint64_t) uint64 {
-	return 0
+//export GenRelinKeyGenShareRoundTwo
+func GenRelinKeyGenShareRoundTwo(protocolHandle, secretKeyHandle, ephemeralHandle, roundOneHandle, shareOutHandle uint64) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.RelinearizationKeyGenProtocol](protocolHandle)
+	sk := getObject[rlwe.SecretKey](secretKeyHandle)
+	ephemeral := getObject[*rlwe.SecretKey](ephemeralHandle)
+	roundOne := getObject[multiparty.RelinearizationKeyGenShare](roundOneHandle)
+	out := getObject[multiparty.RelinearizationKeyGenShare](shareOutHandle)
+	if *ephemeral == nil || roundOne.Degree() != 1 || out.Degree() != 0 {
+		return errorStatus(fmt.Errorf("invalid relinearization key generation round-two state"))
+	}
+	key := *ephemeral
+	*ephemeral = nil
+	protocol.GenShareRoundTwo(key, sk, *roundOne, out)
+	return okStatus()
 }
 
-//export CreateRTGContext
-func CreateRTGContext(context_handle uint64) uint64 {
-	return 0
+//export AggregateRelinKeyGenShares
+func AggregateRelinKeyGenShares(protocolHandle, share1Handle, share2Handle, shareOutHandle uint64) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	getObject[multiparty.RelinearizationKeyGenProtocol](protocolHandle).AggregateShares(
+		*getObject[multiparty.RelinearizationKeyGenShare](share1Handle),
+		*getObject[multiparty.RelinearizationKeyGenShare](share2Handle),
+		getObject[multiparty.RelinearizationKeyGenShare](shareOutHandle),
+	)
+	return okStatus()
 }
 
-//export GenDBfvGaloisKeyShare
-func GenDBfvGaloisKeyShare(context_handle uint64, rots *int32, rots_length int, include_swap_rows bool, share_handles *C.uint64_t) int {
-	return 0
+//export GenCollectiveRelinKey
+func GenCollectiveRelinKey(protocolHandle, parameterHandle, roundOneHandle, roundTwoHandle uint64, relinKeyHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.RelinearizationKeyGenProtocol](protocolHandle)
+	roundOne := getObject[multiparty.RelinearizationKeyGenShare](roundOneHandle)
+	roundTwo := getObject[multiparty.RelinearizationKeyGenShare](roundTwoHandle)
+	if roundOne.Degree() != 1 || roundTwo.Degree() != 0 {
+		return errorStatus(fmt.Errorf("invalid relinearization key generation aggregates"))
+	}
+	// The Lattigo defaults match SampleCRP and AllocateShare and produce an uncompressed key.
+	key := rlwe.NewRelinearizationKey(getObjectAs[rlwe.ParameterProvider](parameterHandle))
+	protocol.GenRelinearizationKey(*roundOne, *roundTwo, key)
+	*relinKeyHandle = C.uint64_t(insertObject(key))
+	return okStatus()
 }
 
-//export AggregateDBfvGaloisKeyShare
-func AggregateDBfvGaloisKeyShare(context_handle uint64, x0_share_handles *C.uint64_t, x1_share_handles *C.uint64_t, length int, y_share_handles *C.uint64_t) int {
-	return 0
+//export SerializeRelinKeyGenShare
+func SerializeRelinKeyGenShare(shareHandle uint64, rawData **byte, length, dataHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	data, err := getObject[multiparty.RelinearizationKeyGenShare](shareHandle).MarshalBinary()
+	if err != nil {
+		return errorStatus(err)
+	}
+	*rawData = unsafe.SliceData(data)
+	*length = C.uint64_t(len(data))
+	*dataHandle = C.uint64_t(insertObject(data))
+	return okStatus()
 }
 
-//export SetDBfvRotationKey
-func SetDBfvRotationKey(context_handle uint64, rots *int32, rots_length int, include_swap_rows bool, share_handles *C.uint64_t) {
+//export DeserializeRelinKeyGenShare
+func DeserializeRelinKeyGenShare(rawData *byte, length C.uint64_t, shareHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	if rawData == nil && length != 0 {
+		return errorStatus(fmt.Errorf("relinearization key generation share data is nil"))
+	}
+	share := new(multiparty.RelinearizationKeyGenShare)
+	if err := share.UnmarshalBinary(unsafe.Slice(rawData, int(length))); err != nil {
+		return errorStatus(err)
+	}
+	*shareHandle = C.uint64_t(insertObject(share))
+	return okStatus()
 }
 
-//export SerializeDBfvGaloisKeyShare
-func SerializeDBfvGaloisKeyShare(share_handle uint64, raw_data **byte, length *C.uint64_t) uint64 {
-	return 0
+//export CreateGaloisKeyProtocol
+func CreateGaloisKeyProtocol(parameterHandle uint64, protocolHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	params := getObjectAs[rlwe.ParameterProvider](parameterHandle)
+	protocol := multiparty.NewGaloisKeyGenProtocol(params)
+	*protocolHandle = C.uint64_t(insertObject(&protocol))
+	return okStatus()
 }
 
-//export DeserializeDBfvGaloisKeyShare
-func DeserializeDBfvGaloisKeyShare(context_handle uint64, raw_data *byte, length C.uint64_t) uint64 {
-	return 0
+//export SampleGaloisKeyGenCRP
+func SampleGaloisKeyGenCRP(protocolHandle uint64, seed *byte, crpHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.GaloisKeyGenProtocol](protocolHandle)
+	key := unsafe.Slice(seed, 32)
+	derived := sha256.Sum256(append([]byte("lattisense/gkg-crp/v1"), key...))
+	crs, err := sampling.NewKeyedPRNG(derived[:])
+	if err != nil {
+		return errorStatus(err)
+	}
+	crp := protocol.SampleCRP(crs)
+	*crpHandle = C.uint64_t(insertObject(&crp))
+	return okStatus()
 }
 
-//export CreateRefreshContext
-func CreateRefreshContext(context_handle uint64) uint64 {
-	return 0
+//export AllocateGaloisKeyGenShare
+func AllocateGaloisKeyGenShare(protocolHandle uint64, shareHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	share := getObject[multiparty.GaloisKeyGenProtocol](protocolHandle).AllocateShare()
+	*shareHandle = C.uint64_t(insertObject(&share))
+	return okStatus()
 }
 
-//export GenDBfvRefreshShare
-func GenDBfvRefreshShare(context_handle uint64, ciphertext_handle uint64) uint64 {
-	return 0
+//export GenGaloisKeyGenShare
+func GenGaloisKeyGenShare(protocolHandle, secretKeyHandle, galoisElement, crpHandle, shareOutHandle uint64) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.GaloisKeyGenProtocol](protocolHandle)
+	sk := getObject[rlwe.SecretKey](secretKeyHandle)
+	crp := getObject[multiparty.GaloisKeyGenCRP](crpHandle)
+	out := getObject[multiparty.GaloisKeyGenShare](shareOutHandle)
+	if err := protocol.GenShare(sk, galoisElement, *crp, out); err != nil {
+		return errorStatus(err)
+	}
+	return okStatus()
 }
 
-//export AggregateDBfvRefreshShare
-func AggregateDBfvRefreshShare(context_handle uint64, x0_share_handle uint64, x1_share_handle uint64) uint64 {
-	return 0
+//export AggregateGaloisKeyGenShares
+func AggregateGaloisKeyGenShares(protocolHandle, share1Handle, share2Handle, shareOutHandle uint64) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.GaloisKeyGenProtocol](protocolHandle)
+	share1 := getObject[multiparty.GaloisKeyGenShare](share1Handle)
+	share2 := getObject[multiparty.GaloisKeyGenShare](share2Handle)
+	out := getObject[multiparty.GaloisKeyGenShare](shareOutHandle)
+	if err := protocol.AggregateShares(*share1, *share2, out); err != nil {
+		return errorStatus(err)
+	}
+	return okStatus()
 }
 
-//export DBfvRefreshFinalize
-func DBfvRefreshFinalize(context_handle uint64, ciphertext_handle uint64, share_handle uint64) uint64 {
-	return 0
+//export GenCollectiveGaloisKey
+func GenCollectiveGaloisKey(protocolHandle, parameterHandle, shareHandle, crpHandle uint64, galoisKeyHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	protocol := getObject[multiparty.GaloisKeyGenProtocol](protocolHandle)
+	key := rlwe.NewGaloisKey(getObjectAs[rlwe.ParameterProvider](parameterHandle))
+	share := getObject[multiparty.GaloisKeyGenShare](shareHandle)
+	crp := getObject[multiparty.GaloisKeyGenCRP](crpHandle)
+	if err := protocol.GenGaloisKey(*share, *crp, key); err != nil {
+		return errorStatus(err)
+	}
+	*galoisKeyHandle = C.uint64_t(insertObject(key))
+	return okStatus()
 }
 
-//export SerializeDBfvRefreshShare
-func SerializeDBfvRefreshShare(share_handle uint64, raw_data **byte, length *C.uint64_t) uint64 {
-	return 0
+//export SerializeGaloisKeyGenShare
+func SerializeGaloisKeyGenShare(shareHandle uint64, rawData **byte, length, dataHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	data, err := getObject[multiparty.GaloisKeyGenShare](shareHandle).MarshalBinary()
+	if err != nil {
+		return errorStatus(err)
+	}
+	*rawData = unsafe.SliceData(data)
+	*length = C.uint64_t(len(data))
+	*dataHandle = C.uint64_t(insertObject(data))
+	return okStatus()
 }
 
-//export DeserializeDBfvRefreshShare
-func DeserializeDBfvRefreshShare(context_handle uint64, raw_data *byte, length C.uint64_t) uint64 {
-	return 0
+//export DeserializeGaloisKeyGenShare
+func DeserializeGaloisKeyGenShare(rawData *byte, length C.uint64_t, shareHandle *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	if rawData == nil && length != 0 {
+		return errorStatus(fmt.Errorf("Galois key generation share data is nil"))
+	}
+	share := new(multiparty.GaloisKeyGenShare)
+	if err := share.UnmarshalBinary(unsafe.Slice(rawData, int(length))); err != nil {
+		return errorStatus(err)
+	}
+	*shareHandle = C.uint64_t(insertObject(share))
+	return okStatus()
 }
 
-//export CreateRefreshAndPermuteContext
-func CreateRefreshAndPermuteContext(context_handle uint64) uint64 {
-	return 0
-}
-
-//export GenDBfvRefreshAndPermuteShare
-func GenDBfvRefreshAndPermuteShare(context_handle uint64, ciphertext_handle uint64, permute *C.uint64_t) uint64 {
-	return 0
-}
-
-//export AggregateDBfvRefreshAndPermuteShare
-func AggregateDBfvRefreshAndPermuteShare(context_handle uint64, x0_share_handle uint64, x1_share_handle uint64) uint64 {
-	return 0
-}
-
-//export DBfvRefreshAndPermuteTransform
-func DBfvRefreshAndPermuteTransform(context_handle uint64, ciphertext_handle uint64, permute *C.uint64_t, share_handle uint64) uint64 {
-	return 0
-}
-
-//export SerializeDBfvRefreshAndPermuteShare
-func SerializeDBfvRefreshAndPermuteShare(share_handle uint64, raw_data **byte, length *C.uint64_t) uint64 {
-	return 0
-}
-
-//export DeserializeDBfvvRefreshAndPermuteShare
-func DeserializeDBfvvRefreshAndPermuteShare(context_handle uint64, raw_data *byte, length C.uint64_t) uint64 {
-	return 0
+//export GetGaloisElementsForRotations
+func GetGaloisElementsForRotations(parameterHandle uint64, rotations *C.int32_t, rotationCount int, includeConjugation bool, galoisElements *C.uint64_t) (status C.ErrorStatus) {
+	defer recoverStatus(&status)
+	params := getObjectAs[rlwe.ParameterProvider](parameterHandle).GetRLWEParameters()
+	steps := unsafe.Slice(rotations, rotationCount)
+	count := rotationCount
+	if includeConjugation {
+		count++
+	}
+	elements := unsafe.Slice(galoisElements, count)
+	for i, step := range steps {
+		elements[i] = C.uint64_t(params.GaloisElement(int(step)))
+	}
+	if includeConjugation {
+		elements[rotationCount] = C.uint64_t(params.GaloisElementOrderTwoOrthogonalSubgroup())
+	}
+	return okStatus()
 }
