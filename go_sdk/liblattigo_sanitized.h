@@ -291,7 +291,6 @@ extern ErrorStatus BfvDropLevel(GoUint64 evaluatorHandle, GoUint64 op0Ciphertext
 extern ErrorStatus BfvRescale(GoUint64 evaluatorHandle, GoUint64 op0CiphertextHandle, uint64_t* opOutCiphertextHandle);
 extern ErrorStatus BfvRotateColumns(GoUint64 evaluatorHandle, GoUint64 op0CiphertextHandle, int32_t* steps, GoInt length, uint8_t useNafDecomposedRotationKeys, uint64_t* opOutCiphertextHandles);
 extern ErrorStatus BfvRotateRows(GoUint64 evaluatorHandle, GoUint64 op0CiphertextHandle, uint64_t* opOutCiphertextHandle);
-extern ErrorStatus GetCkksMinimumLevelForRefresh(GoUint64 parameterHandle, GoFloat64 scale, GoInt count, int* minLevel, GoUint* logBound);
 extern ErrorStatus CreateCkksCustomParameter(GoInt logN, GoInt logDefaultScale, uint64_t* q, GoInt qLen, uint64_t* p, GoInt pLen, GoInt ringType, uint64_t* parameterHandle);
 extern ErrorStatus CopyCkksParameter(GoUint64 parameterHandle, uint64_t* targetHandle);
 extern ErrorStatus SerializeCkksParameter(GoUint64 parameterHandle, GoUint8** rawData, uint64_t* length, uint64_t* dataHandle);
@@ -404,6 +403,7 @@ extern ErrorStatus AllocateBfvRefreshShare(GoUint64 protocolHandle, GoInt inputL
 extern ErrorStatus GenBfvRefreshShare(GoUint64 protocolHandle, GoUint64 secretKeyHandle, GoUint64 ciphertextHandle, GoUint64 crpHandle, GoUint64 shareOutHandle);
 extern ErrorStatus AggregateBfvRefreshShares(GoUint64 protocolHandle, GoUint64 share1Handle, GoUint64 share2Handle, GoUint64 shareOutHandle);
 extern ErrorStatus FinalizeBfvRefresh(GoUint64 protocolHandle, GoUint64 parameterHandle, GoUint64 ciphertextHandle, GoUint64 crpHandle, GoUint64 aggregateHandle, uint64_t* outputHandle);
+extern ErrorStatus GetCkksMinimumLevelForRefresh(GoUint64 parameterHandle, GoFloat64 scale, GoInt count, int* minLevel, GoUint* logBound);
 extern ErrorStatus CreateCkksRefreshProtocol(GoUint64 parameterHandle, GoFloat64 noiseSigma, uint64_t* protocolHandle);
 extern ErrorStatus SampleCkksRefreshCRP(GoUint64 protocolHandle, GoUint64 parameterHandle, GoUint8* seed, GoUint64 sequence, uint64_t* crpHandle);
 extern ErrorStatus AllocateCkksRefreshShare(GoUint64 protocolHandle, GoInt inputLevel, GoInt outputLevel, uint64_t* shareHandle);
