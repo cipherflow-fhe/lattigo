@@ -219,6 +219,7 @@ extern ErrorStatus GenSecretKey(GoUint64 keyGeneratorHandle, uint64_t* secretKey
 extern ErrorStatus GenPublicKey(GoUint64 keyGeneratorHandle, GoUint64 secretKeyHandle, uint64_t* publicKeyHandle);
 extern ErrorStatus SerializeSecretKey(GoUint64 secretKeyHandle, GoUint8** rawData, uint64_t* length, uint64_t* dataHandle);
 extern ErrorStatus DeserializeSecretKey(GoUint8* rawData, uint64_t length, uint64_t* secretKeyHandle);
+extern ErrorStatus GetPublicKeyLevel(GoUint64 publicKeyHandle, int* level);
 extern ErrorStatus SerializePublicKey(GoUint64 publicKeyHandle, GoUint8** rawData, uint64_t* length, uint64_t* dataHandle);
 extern ErrorStatus DeserializePublicKey(GoUint8* rawData, uint64_t length, uint64_t* publicKeyHandle);
 extern ErrorStatus CreateEncryptorFromSecretKey(GoUint64 parameterHandle, GoUint64 secretKeyHandle, uint64_t* encryptorHandle);

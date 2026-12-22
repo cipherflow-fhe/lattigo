@@ -328,6 +328,16 @@ func DeserializeSecretKey(rawData *byte, length C.uint64_t, secretKeyHandle *C.u
 	return status
 }
 
+//export GetPublicKeyLevel
+func GetPublicKeyLevel(publicKeyHandle uint64, level *C.int) (status C.ErrorStatus) {
+	status = okStatus()
+	defer recoverStatus(&status)
+
+	publicKey := getObject[rlwe.PublicKey](publicKeyHandle)
+	*level = C.int(publicKey.LevelQ())
+	return status
+}
+
 //export SerializePublicKey
 func SerializePublicKey(publicKeyHandle uint64, rawData **byte, length *C.uint64_t, dataHandle *C.uint64_t) (status C.ErrorStatus) {
 	status = okStatus()
